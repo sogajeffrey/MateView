@@ -1,0 +1,1 @@
+{"dependencies":{"postgres":"^3.4.5"},"devDependencies":{"wrangler":"^4.0.0"},"name":"teslamate-cloudflare","private":true,"scripts":{"check":"node --check src/index.js && node --check src/queries.js && node --check src/mock.js","deploy":"wrangler deploy","dev":"wrangler dev","test":"node --test test/*.test.js"},"type":"module","version":"0.1.0"}

@@ -1,0 +1,44 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeslaMate Dashboard</title>
+<style>
+:root{color-scheme:light dark}body{font-family:system-ui;margin:0;padding:16px;max-width:1100px;margin-inline:auto}
+header{display:flex;gap:12px;flex-wrap:wrap;align-items:center}select,button{padding:8px;border-radius:8px}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}nav button{cursor:pointer}
+nav button[aria-current]{font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.card{border:1px solid #8884;border-radius:14px;padding:14px}.big{font-size:2rem;font-weight:700}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;text-align:left;border-bottom:1px solid #8883}
+#banner{padding:8px 12px;border-radius:8px;background:#f59e0b33;display:none}
+</style></head><body>
+<header><h1>TeslaMate</h1>
+<label>Car <select id="car"></select></label>
+<label>Range <select id="days"><option>7</option><option selected>30</option><option>90</option><option>365</option></select> days</label>
+<span id="src"></span></header>
+<div id="banner"></div><nav id="nav"></nav><main id="main">Loading…</main>
+<script>
+const VIEWS=["overview","charge-level","charges","charging-stats","battery-health","projected-range","drive-stats","drives","efficiency","locations","mileage","states","statistics","temperatures","timeline","trip","updates","vampire-drain","visited"];
+let view="overview";
+const $=id=>document.getElementById(id);
+const km=v=>v==null?"—":(v*0.621371).toFixed(0)+" mi";
+async function loadCars(){const d=await(await fetch("/api/cars")).json();
+  $("car").innerHTML=(d.cars||d.rows||[]).map(c=>`<option value="${c.id}">${c.name||c.model||("Car "+c.id)}</option>`).join("");}
+function renderNav(){$("nav").innerHTML=VIEWS.map(v=>`<button data-v="${v}" aria-current="${v===view}">${v.replaceAll("-"," ")}</button>`).join("");
+  document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{view=b.dataset.v;renderNav();load();});}
+function table(rows){if(!rows?.length)return "<p>No rows in range.</p>";
+  const cols=Object.keys(rows[0]);return `<table><tr>${cols.map(c=>`<th>${c}</th>`).join("")}</tr>`+
+  rows.slice(0,100).map(r=>`<tr>${cols.map(c=>`<td>${r[c]??""}</td>`).join("")}</tr>`).join("")+"</table>";}
+async function load(){const q=`?car=${$("car").value||1}&days=${$("days").value}`;
+  const d=await(await fetch("/api/"+view+q)).json();
+  $("src").textContent=d.source==="mock"?"⚠ mock data":"live";
+  $("banner").style.display=d.error?"block":"none";$("banner").textContent=d.error||"";
+  if(view==="overview"&&d.kpis){$("main").innerHTML=`<div class="grid">
+    <div class="card">Charge<div class="big">${d.soc}%</div>${km(d.range_km)} range</div>
+    <div class="card">Odometer<div class="big">${km(d.odometer_km)}</div>last seen ${new Date(d.last_seen).toLocaleString()}</div>
+    <div class="card">Distance<div class="big">${km(d.kpis.distance_km)}</div>${d.kpis.drives} drives</div>
+    <div class="card">Charging<div class="big">${d.kpis.charge_kwh} kWh</div>$${d.kpis.charge_cost}</div></div>`;}
+  else if(d.rows)$("main").innerHTML=table(d.rows);
+  else if(d.series)$("main").innerHTML=table(d.series);
+  else $("main").innerHTML=`<pre>${JSON.stringify(d,null,2)}</pre>`;}
+$("car").onchange=load;$("days").onchange=load;
+loadCars().then(()=>{renderNav();load();});
+</script></body></html>
