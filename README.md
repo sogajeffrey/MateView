@@ -72,7 +72,7 @@ Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
 | Path | Purpose |
 |---|---|
 | `server.js` | Node HTTP server for the Docker image (serves `public/`, routes `/api/*`) |
-| `Dockerfile` | node:24-alpine, non-root, healthcheck on `/api/health` |
+| `Dockerfile` | multi-stage: node:24-alpine deps → gcr.io/distroless/nodejs24-debian12:nonroot runtime (no shell), healthcheck via node fetch |
 | `compose.example.yml` | Portainer/stack service example |
 | `.github/workflows/docker.yml` | Build + publish GHCR image on push to `main`, `v*` tags, manual dispatch |
 | `src/index.js` | API handler shared by server + Worker: `/api/health`, `/api/cars`, `/api/bootstrap`, `/api/<view>?car=&days=` for all 21 views; GET-only, param-clamped, Access-email gate |
