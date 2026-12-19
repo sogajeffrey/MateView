@@ -128,3 +128,7 @@ the tunnel hostname, upload the CA to Cloudflare, create the Hyperdrive
 config with `verify-full`, bind it in `wrangler.toml`, put Access in front
 of the Worker hostname, then deploy. Health check:
 `curl https://YOUR-HOST/api/health` → `hyperdrive:true, mock:false`.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Not affiliated with Tesla or TeslaMate.
