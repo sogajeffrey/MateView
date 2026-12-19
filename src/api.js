@@ -33,8 +33,7 @@ async function batteryAux(query, carId, efficiency) {
       (SELECT AVG(range_100) FROM projected
         WHERE end_date >= now() - interval '90 days')
         AS current_range,
-      (SELECT convert_km(MAX(range_100)::numeric,
-                         (SELECT unit_of_length FROM settings_row))
+      (SELECT (CASE WHEN (SELECT unit_of_length FROM settings_row)::text = 'mi' THEN (MAX(range_100)::numeric) * 0.621371 ELSE (MAX(range_100)::numeric) END)
          FROM projected) AS max_range_new_converted,
       (SELECT COUNT(*) FROM projected) AS samples
   `, [carId]);
@@ -106,9 +105,8 @@ async function consumption(query, carId, days) {
     SELECT drv.distance_km, drv.net_kwh, chg.charged_kwh,
            edge.range_start_km, edge.range_end_km,
            (SELECT efficiency FROM cars WHERE id = $1) AS efficiency,
-           (SELECT convert_km(drv.distance_km::numeric,
-              (SELECT unit_of_length FROM settings
-                ORDER BY id LIMIT 1))) AS distance_converted
+           (SELECT (CASE WHEN (SELECT unit_of_length FROM settings
+                ORDER BY id LIMIT 1)::text = 'mi' THEN (drv.distance_km::numeric) * 0.621371 ELSE (drv.distance_km::numeric) END)) AS distance_converted
       FROM drv, chg, edge
   `, [carId, String(days)]);
   const r = q.rows[0] || {};
@@ -160,12 +158,10 @@ export async function liveBootstrap(query, req={}) {
                p.is_rear_defroster_on, p.is_front_defroster_on,
                p.tpms_pressure_fl, p.tpms_pressure_fr,
                p.tpms_pressure_rl, p.tpms_pressure_rr,
-               convert_celsius(p.outside_temp::numeric,
-                 (SELECT unit_of_temperature FROM settings
-                   ORDER BY id LIMIT 1)) AS outside_temp_converted,
-               convert_tire_pressure(p.tpms_pressure_fl::numeric,
-                 (SELECT unit_of_pressure FROM settings
-                   ORDER BY id LIMIT 1)) AS tpms_fl_converted,
+               (CASE WHEN (SELECT unit_of_temperature FROM settings
+                   ORDER BY id LIMIT 1)::text = 'F' THEN (p.outside_temp::numeric) * 9/5 + 32 ELSE (p.outside_temp::numeric) END) AS outside_temp_converted,
+               (CASE WHEN (SELECT unit_of_pressure FROM settings
+                   ORDER BY id LIMIT 1)::text = 'psi' THEN (p.tpms_pressure_fl::numeric) * 14.5038 ELSE (p.tpms_pressure_fl::numeric) END) AS tpms_fl_converted,
                s.state AS current_state, s.start_date AS state_since,
                (SELECT version FROM updates u WHERE u.car_id = c.id
                  ORDER BY u.start_date DESC LIMIT 1) AS firmware,
@@ -200,12 +196,10 @@ export async function liveBootstrap(query, req={}) {
                d.start_rated_range_km, d.end_rated_range_km,
                d.start_km, d.end_km, d.distance, d.duration_min,
                d.ascent, d.descent,
-               convert_km(d.distance::numeric,
-                 (SELECT unit_of_length FROM settings
-                   ORDER BY id LIMIT 1)) AS distance_converted,
-               convert_m(d.ascent::numeric,
-                 (SELECT unit_of_length FROM settings
-                   ORDER BY id LIMIT 1)) AS ascent_converted,
+               (CASE WHEN (SELECT unit_of_length FROM settings
+                   ORDER BY id LIMIT 1)::text = 'mi' THEN (d.distance::numeric) * 0.621371 ELSE (d.distance::numeric) END) AS distance_converted,
+               (CASE WHEN (SELECT unit_of_length FROM settings
+                   ORDER BY id LIMIT 1)::text = 'mi' THEN (d.ascent::numeric) * 3.28084 ELSE (d.ascent::numeric) END) AS ascent_converted,
                COALESCE(sg.name, sa.display_name, 'Unknown')
                  AS start_place,
                COALESCE(eg.name, ea.display_name, 'Unknown')
