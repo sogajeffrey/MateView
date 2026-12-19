@@ -1182,7 +1182,16 @@ function teslaRenderUrl(c){
   if(!m) return null;
   const colors={solidblack:'PBSB',black:'PBSB',obsidianblack:'PMBL',midnightsilver:'PMNG',midnightsilvermetallic:'PMNG',steelgrey:'PMNG',silver:'PMSS',silvermetallic:'PMSS',white:'PPSW',pearlwhite:'PPSW',pearlwhitemulticoat:'PPSW',deepblue:'PPSB',deepbluemetallic:'PPSB',blue:'PPSB',red:'PPMR',redmulticoat:'PPMR',quicksilver:'PN00',stealthgrey:'PN01',stealthgray:'PN01'};
   const paint=colors[String(c.exteriorColor||'').replace(/[^a-z]/gi,'').toLowerCase()]||'PPSW';
-  return 'https://static-assets.tesla.com/v1/compositor/?model='+m+'&view=STUD_3QTR&size=800&options='+paint+'&bkba_opt=1';
+  const wheels={aeroturbine19:'WTAS',turbine19:'WTAS',slipstream19:'WTAS',slipstream19carbon:'WTDS',arachnid21silver:'WTAS',arachnid21black:'WTAB',charcoal21:'WTSP',base19:'WT19',tempest19sonicsilver:'WTMS',cardenio19:'WS92',helixv220dark:'WY20P',helix20dark:'WY20P',induction20:'WY20P',gemini19:'WY19B',apollo19:'WY19B',ubturbine21:'WY21P',pinwheel18:'W38B',aero18:'W38B',sport19:'W39B',stiletto19:'W39B',uberturbine20:'W32P'};
+  const wheel=wheels[String(c.wheelType||'').replace(/[^a-z0-9]/gi,'').toLowerCase()]
+    ||({ms:'WTAS',mx:'WTAS',my:'WY19B',m3:'W38B'})[m];
+  const opts=[];
+  // Pre-refresh Model S (2012-2020, e.g. 75D/90D/100D): MI01 body
+  // with chrome trim; without it the compositor draws the 2021+ car.
+  if(m==='ms'&&(/\b(60|70|75|85|90|100)d?\b/i.test(c.trimBadging||c.marketingName||'')
+      ||(c.year&&c.year<2021))) opts.push('MI01');
+  opts.push(paint,wheel);
+  return 'https://static-assets.tesla.com/v1/compositor/?model='+m+'&view=STUD_3QTR&size=800&options='+opts.join(',')+'&bkba_opt=1';
 }
 window.__carSvgFallback=function(cj,uid){try{return carSvgGeneric(JSON.parse(decodeURIComponent(cj)),uid)}catch(e){return ''}};
 function carSvg(c,uid){
