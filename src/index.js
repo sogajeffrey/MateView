@@ -43,6 +43,8 @@ async function withDb(env, fn) {
       ({ rows: await sql.unsafe(text, params) }));
   } finally { await sql.end({ timeout: 2 }).catch(() => {}); }
 }
+let bootstrapCache = null;
+let bootstrapInflight = null;
 export async function handleRequest(req, env={}, deps={}) {
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) {
@@ -73,7 +75,17 @@ export async function handleRequest(req, env={}, deps={}) {
       }
       const run = deps.liveApi || (fn => withDb(env, fn));
       let result;
-      if (view === "bootstrap") result = await run(q => liveBootstrap(q));
+      if (view === "bootstrap") {
+        // Bootstrap aggregates all cars/history (~14s on a 2-car DB).
+        // Cache 60s in-process; coalesce concurrent loads.
+        if (bootstrapCache && Date.now() - bootstrapCache.at < 60_000)
+          return json(bootstrapCache.body, 200);
+        bootstrapInflight ??= run(q => liveBootstrap(q))
+          .finally(() => { bootstrapInflight = null; });
+        result = await bootstrapInflight;
+        if (result.status === 200)
+          bootstrapCache = { at: Date.now(), body: result.body };
+      }
       else if (view === "charging-curve") result = await run(q => liveChargingCurve(q, { carId }));
       else if (view === "positions") result = await run(q => livePositions(q, { carId, days: daysP }));
       else if (detail[1] === "drives") result = await run(q => liveDrivePositions(q, { id: Number(detail[2]) }));
