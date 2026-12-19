@@ -5,7 +5,7 @@ services:
     environment:
       # Same Docker network as TeslaMate Postgres; use its service name as host.
       DATABASE_URL: postgres://teslamate_ro:CHANGE_ME@database:5432/teslamate
-      ALLOWED_EMAILS: sogajeffrey@gmail.com
+      ALLOWED_EMAILS: you@example.com
     ports:
       - "8080:8080"
     # networks: [teslamate_default]  # uncomment / set to your TeslaMate stack network

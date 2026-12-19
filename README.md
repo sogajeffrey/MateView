@@ -48,7 +48,7 @@ Image is built by GitHub Actions and published to GHCR:
    Open the UI, check the live badge, compare one drive and one charge
    against Grafana, confirm both cars appear.
 4. **Expose**: Cloudflare Tunnel public hostname (e.g.
-   `tesla.jeffventures.org`) → `http://teslamate-dashboard:8080`, plus a
+   `tesla.example.com`) → `http://teslamate-dashboard:8080`, plus a
    Cloudflare Access application on that hostname, policy = your email only.
    ⚠️ Location history is sensitive — never port-forward 8080 and never
    publish the hostname without Access.
