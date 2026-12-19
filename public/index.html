@@ -3759,8 +3759,6 @@ const VIEWS=[
    sub:'Rollups grouped by total, year, month, week or day.'},
   {id:'updates',label:'Updates',group:'System',fn:viewUpdates,
    sub:'Firmware versions, install durations and update cadence.'},
-  {id:'deploy',label:'Deploy',group:'System',fn:viewDeploy,
-   sub:'Run this beside TeslaMate in Portainer: one small container, read-only Postgres, mock fallback.'}
 ];
 function icon(id){
   const path=ICONS[id]||ICONS.overview;
@@ -3822,7 +3820,7 @@ function renderView(){
   const meta=viewMeta(state.view);
   $('#pageTitle').textContent=meta.label;
   $('#pageSub').innerHTML=esc(meta.sub)
-    +(SOURCE==='mock'?' <b>Mock data</b> — deploy from the Deploy view to read live Postgres.':'');
+    +(SOURCE==='mock'?' <b>Mock data</b> — check the container logs — bootstrap failed.':'');
   $('#mainViews').innerHTML='<section class="view active" id="view-'+meta.id+'">'
     +meta.fn()+'</section>';
   if(meta.id==='deploy') renderBundle();
@@ -3928,7 +3926,7 @@ function updateSourceUI(){
     $('#updatedLabel').textContent='Sample garage · Dec 11, 2026';
     $('#footNote').textContent='Mock dataset generated in-page (2 years, two cars, shaped like '
       +'the real TeslaMate schema) so every view behaves like the real thing. '
-      +'Deploy the container from the Deploy view and the same UI reads live from Postgres.';
+      +'Check the container logs if live data fails to load.';
   }
 }
 async function fetchJson(url,timeoutMs){
@@ -4014,7 +4012,7 @@ $('#refreshBtn').addEventListener('click',async()=>{
   updateSourceUI(); renderAll(); maybeFetchDetails();
   toast(ok?'Refreshed from TeslaMate Postgres'
     :wasLive?'Could not reach the API — showing last data'
-    :'Mock data refreshed — deploy the container to go live');
+    :'Mock data refreshed — check container logs');
 });
 
 /* ---------------- init ---------------- */
