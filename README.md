@@ -1,121 +1,128 @@
-# TeslaMate Dashboard — Cloudflare Workers
+# TeslaMate Dashboard
 
-Read-only TeslaMate dashboard on Cloudflare Workers (free plan), querying the
-homelab TeslaMate Postgres through **Cloudflare Tunnel + Hyperdrive**.
-No inbound ports on the homelab. Nothing here writes to the database.
+Read-only, mobile-friendly TeslaMate dashboard. Runs as a Docker container
+next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
+and is exposed externally only through Cloudflare Tunnel + Access.
+Nothing here writes to the database.
 
-> Status: **local Docker is the chosen path (Dec 19, 2026)** — homelab Postgres
-> has no TLS, which Hyperdrive requires. Live mode not yet tested against
-> Jeff's actual TeslaMate DB.
+> Status (Dec 19, 2026): local Docker is the chosen path — homelab Postgres
+> has no TLS, which Cloudflare Hyperdrive requires. The Worker/Hyperdrive
+> variant is kept in this repo as an alternative (see bottom). Live mode
+> not yet verified against the production TeslaMate DB; mock mode is
+> clearly labelled and never presented as live.
 
 ## Architecture
 
 ```
-Phone/browser ──HTTPS──> Cloudflare Access ──> Worker (this repo)
+Phone/browser ──HTTPS──> Cloudflare Access ──> Cloudflare Tunnel (outbound)
+                                                  ▼
+                                               teslamate-dashboard container (:8080)
                                                   │  static frontend (public/)
-                                                  │  /api/* read-only JSON, 60s edge cache
-                                                  ▼
-                                               Hyperdrive (pooling + query cache)
-                                                  ▼
-                                               Cloudflare Tunnel (outbound from homelab)
-                                                  ▼
-                                               TeslaMate Postgres (homelab, SELECT-only user)
+                                                  │  /api/* read-only JSON
+                                                  ▼  Docker network, no TLS needed
+                                               TeslaMate Postgres (SELECT-only user)
 ```
 
-Free-plan fit: Workers 100k req/day, Hyperdrive included (100k queries/day),
-Tunnel free, Access free for personal use. Personal traffic is far below limits.
-The real constraints are homelab power/uplink/Postgres uptime (single point of
-failure) and first-load payload size — hence per-view endpoints + 60s caching
-instead of one giant bootstrap. When the homelab is down the API serves
-clearly-labelled mock data with an error banner, never fake "live" data.
+## Deploy (Portainer)
+
+Image is built by GitHub Actions and published to GHCR:
+`ghcr.io/sogajeffrey/teslamate-dashboard:latest`
+(multi-arch amd64+arm64; also `main`, `sha-<short>`, and semver tags on `v*`).
+
+> First time only: add `.github/workflows/docker.yml` via the GitHub web UI
+> (the Muse GitHub integration cannot push workflow files), wait for the
+> Actions run to go green, then make the GHCR package public
+> (Profile → Packages → teslamate-dashboard → Package settings) or
+> `docker login ghcr.io` on the homelab.
+
+1. **Read-only DB user** (once): run `sql/readonly-user.sql` against the
+   `teslamate` database with a real password, e.g.
+   `docker exec -it database psql -U teslamate -d teslamate -c "..."`.
+   Verify SELECT works and INSERT is denied.
+2. **Add the service** from `compose.example.yml` to your TeslaMate stack
+   so it shares the Docker network with Postgres. Set:
+   - `DATABASE_URL=postgres://teslamate_ro:<password>@database:5432/teslamate`
+     (host = your Postgres service/container name)
+   - `ALLOWED_EMAILS=you@example.com` (second gate behind Access)
+3. **Verify**: `curl http://<host>:8080/api/health` → `mock:false`.
+   Open the UI, check the live badge, compare one drive and one charge
+   against Grafana, confirm both cars appear.
+4. **Expose**: Cloudflare Tunnel public hostname (e.g.
+   `tesla.jeffventures.org`) → `http://teslamate-dashboard:8080`, plus a
+   Cloudflare Access application on that hostname, policy = your email only.
+   ⚠️ Location history is sensitive — never port-forward 8080 and never
+   publish the hostname without Access.
+
+Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
+`MOCK_MODE=1` to instantly stop DB queries.
+
+## Environment variables
+
+| Var | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | — | Postgres connection string (read-only user) |
+| `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` | — | Alternative to `DATABASE_URL` |
+| `PORT` | `8080` | HTTP listen port |
+| `MOCK_MODE` | `1` if no DB configured, else `0` | Force labelled mock data |
+| `ALLOWED_EMAILS` | empty (allow all) | Comma list checked against the Cloudflare Access email header |
+| `CACHE_TTL_SECONDS` | `0` local / `60` Worker | API cache hint |
 
 ## What's here
 
 | Path | Purpose |
 |---|---|
-| `src/index.js` | Worker: `/api/health`, `/api/cars`, `/api/bootstrap`, `/api/<view>?car=&days=` for all 21 TeslaMate views; GET-only, param-clamped, Access-email gate, edge cache |
+| `server.js` | Node HTTP server for the Docker image (serves `public/`, routes `/api/*`) |
+| `Dockerfile` | node:24-alpine, non-root, healthcheck on `/api/health` |
+| `compose.example.yml` | Portainer/stack service example |
+| `.github/workflows/docker.yml` | Build + publish GHCR image on push to `main`, `v*` tags, manual dispatch |
+| `src/index.js` | API handler shared by server + Worker: `/api/health`, `/api/cars`, `/api/bootstrap`, `/api/<view>?car=&days=` for all 21 views; GET-only, param-clamped, Access-email gate |
 | `src/queries.js` | Read-only SQL per view (km/°C/kWh as stored; never `private.tokens`, never `cars.version`) |
 | `src/mock.js` | Deterministic labelled mock fallback |
 | `public/index.html` | Mobile frontend (car/range selectors, view nav, mi conversion) |
 | `sql/readonly-user.sql` | SELECT-only DB user + statement timeout |
-| `wrangler.toml` | Assets + vars; Hyperdrive block commented until created |
 | `test/worker.test.js` | 8 tests: mock fallback, 404/405, param clamping, no-write/no-tokens SQL audit, Access gate |
 
 Views: overview, charge-level, charges, charge-details, charging-stats,
 battery-health, projected-range, drive-stats, drives, drive-details,
 efficiency, locations, mileage, states, statistics, temperatures, timeline,
-trip, updates, vampire-drain, visited. (Detail/stats views currently alias to
-their base query — see Limitations.)
+trip, updates, vampire-drain, visited. (Detail/stats views currently alias
+to their base query — see Limitations.)
 
 ## Local dev (mock, no DB needed)
 
 ```bash
 npm install
 npm test
-cp .dev.vars.example .dev.vars   # MOCK_MODE=1
-npx wrangler dev                 # http://localhost:8787
+MOCK_MODE=1 npm start            # http://localhost:8080
+# or: docker build -t teslamate-dashboard . && docker run -p 8080:8080 -e MOCK_MODE=1 teslamate-dashboard
 ```
-
-## Jeff's setup steps (in order)
-
-1. **Read-only DB user** on the homelab Postgres:
-   edit the password in `sql/readonly-user.sql`, run it against `teslamate`.
-2. **Tunnel**: in Cloudflare Zero Trust → Networks → Tunnels, create a tunnel,
-   run `cloudflared` on the homelab (Docker/Portainer is fine), and add a
-   private hostname route e.g. `teslamate-db.YOURDOMAIN → tcp://database:5432`
-   (use your TeslaMate Postgres service name). No router port-forwarding.
-3. **Hyperdrive**:
-   ```bash
-   npx wrangler hyperdrive create teslamate \
-     --connection-string="postgres://teslamate_ro:PASSWORD@teslamate-db.YOURDOMAIN:5432/teslamate"
-   ```
-   Paste the returned id into the `[[hyperdrive]]` block in `wrangler.toml`
-   and uncomment it. The password lives only in Hyperdrive config — never commit it.
-4. **Access first, then deploy**: Zero Trust → Access → Applications → add
-   self-hosted app for your dashboard hostname, policy = your email only.
-   Optionally also set `ALLOWED_EMAILS` in `wrangler.toml` as a second gate.
-   ⚠️ Bootstrap/location history is sensitive — do not deploy publicly without Access.
-5. **Deploy**:
-   ```bash
-   npx wrangler deploy
-   curl https://YOUR-HOST/api/health   # expect hyperdrive:true, mock:false
-   ```
-6. Verify live badge in UI, compare a drive/charge against Grafana, then
-   add to phone home screen.
 
 ## Limitations / next steps
 
-- The existing Muse space (`teslamate-dashboard`) is a richer single-file
-  frontend (22 views incl. Deploy, PWA, charts, detail endpoints, bootstrap
-  contract). Its source isn't extractable through artifact tools here, so
-  `public/index.html` is a functional port of the core views, not a byte-copy.
-  Drop-in path: export that `index.html`, replace `public/index.html`, flip
-  `__TM_API__`, and expand `/api/bootstrap` + detail endpoints
-  (`/api/drives/:id/positions`, `/api/charges/:id/curve`,
+- The Muse space (`teslamate-dashboard`) is a richer single-file frontend
+  (22 views incl. Deploy, PWA, charts, detail endpoints, bootstrap
+  contract). `public/index.html` here is a functional port of the core
+  views, not a byte-copy. Drop-in path: export that `index.html`, replace
+  `public/index.html`, flip `__TM_API__`, and expand `/api/bootstrap` +
+  detail endpoints (`/api/drives/:id/positions`, `/api/charges/:id/curve`,
   `/api/charging-curve`, `/api/positions`) to the documented contract.
 - Derived math to preserve in that expansion: drive energy = range delta ×
   `cars.efficiency`; AC/DC from `charges.charger_phases` (NULL/0 = DC);
-  geofence name over address; incomplete drives/charges excluded from totals;
-  status fields are last-known from `positions`, not live.
-- Consider trimming VIN/eid/vid from bootstrap and excluding `/api/*` from any
-  service-worker cache.
-- Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup applies
-  to the TeslaMate DB, not the Worker (stateless).
-- Rollback: `npx wrangler rollback`, or set `MOCK_MODE=1` to instantly stop DB queries.
+  geofence name over address; incomplete drives/charges excluded from
+  totals; status fields are last-known from `positions`, not live.
+- Consider trimming VIN/eid/vid from bootstrap and excluding `/api/*` from
+  any service-worker cache.
+- Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup
+  applies to the TeslaMate DB. The dashboard container is stateless.
+- When the homelab is down, the API serves clearly-labelled mock data with
+  an error field rather than a blank page.
 
+## Alternative: Cloudflare Workers + Hyperdrive
 
-## Local Docker deploy (chosen path)
-
-GitHub Actions (`.github/workflows/docker.yml`) builds multi-arch
-(amd64+arm64) on push to `main` / `v*` tags and publishes to
-`ghcr.io/sogajeffrey/teslamate-dashboard:latest` (+ branch/sha/semver tags).
-First run: make the GHCR package public (or `docker login ghcr.io` in
-Portainer) so the homelab can pull it.
-
-Portainer: add service from `compose.example.yml` to the TeslaMate stack
-(same Docker network as Postgres), set `DATABASE_URL` with the
-`teslamate_ro` password and your Postgres service name as host, deploy,
-then `curl http://<host>:8080/api/health` — expect `mock:false`.
-Expose externally only via Cloudflare Tunnel HTTP route + Access
-(email policy); never port-forward 8080. `ALLOWED_EMAILS` checks the
-Cloudflare Access email header as a second gate.
+Kept for reference (`wrangler.toml`, `npx wrangler dev/deploy`). Requires
+TLS on Postgres: Hyperdrive refuses plaintext (`sslmode=disable` is not
+supported). To use it: enable Postgres TLS with a cert whose SAN matches
+the tunnel hostname, upload the CA to Cloudflare, create the Hyperdrive
+config with `verify-full`, bind it in `wrangler.toml`, put Access in front
+of the Worker hostname, then deploy. Health check:
+`curl https://YOUR-HOST/api/health` → `hyperdrive:true, mock:false`.
