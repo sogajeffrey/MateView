@@ -36,6 +36,9 @@ async function withDb(env, fn) {
   const sql = postgres(env.HYPERDRIVE.connectionString,
     { max: 1, fetch_types: false, prepare: false });
   try {
+    // Bootstrap aggregates years of drives/charges/positions; the
+    // read-only role's 10s statement_timeout is too tight for it.
+    await sql.unsafe("SET statement_timeout = '60s'").catch(() => {});
     return await fn(async (text, params = []) =>
       ({ rows: await sql.unsafe(text, params) }));
   } finally { await sql.end({ timeout: 2 }).catch(() => {}); }

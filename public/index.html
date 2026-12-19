@@ -3948,7 +3948,7 @@ async function tryLive(){
   // configured; in the Space preview it stays false so we never
   // probe for an API that is not there. ?live=1 forces a try.
   if(!window.__TM_API__&&!params.has('live')) return false;
-  const data=await fetchJson('api/bootstrap',8000);
+  const data=await fetchJson('api/bootstrap',30000);
   if(!data||data.source!=='postgres'||!Array.isArray(data.cars)||!data.cars.length)
     return false;
   DATA=data; SOURCE='postgres';
