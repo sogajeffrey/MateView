@@ -5,6 +5,8 @@ next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
 and is exposed externally only through Cloudflare Tunnel + Access.
 Nothing here writes to the database.
 
+<img src="docs/dashboard.svg" alt="TeslaMate dashboard (mock data)" width="320">
+
 > Status (Dec 19, 2026): local Docker is the chosen path — homelab Postgres
 > has no TLS, which Cloudflare Hyperdrive requires. The Worker/Hyperdrive
 > variant is kept in this repo as an alternative (see bottom). Live mode
