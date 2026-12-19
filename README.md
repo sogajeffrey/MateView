@@ -66,6 +66,7 @@ Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
 | `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` | — | Alternative to `DATABASE_URL` |
 | `PORT` | `8080` | HTTP listen port |
 | `MOCK_MODE` | `1` if no DB configured, else `0` | Force labelled mock data |
+| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | unset (auth off) | HTTP Basic Auth for frontend + API (health stays public) |
 | `ALLOWED_EMAILS` | empty (allow all) | Comma list checked against the Cloudflare Access email header |
 | `CACHE_TTL_SECONDS` | `0` local / `60` Worker | API cache hint |
 
@@ -101,23 +102,38 @@ MOCK_MODE=1 npm start            # http://localhost:8080
 
 ## Limitations / next steps
 
-- The Muse space (`teslamate-dashboard`) is a richer single-file frontend
-  (22 views incl. Deploy, PWA, charts, detail endpoints, bootstrap
-  contract). `public/index.html` here is a functional port of the core
-  views, not a byte-copy. Drop-in path: export that `index.html`, replace
-  `public/index.html`, flip `__TM_API__`, and expand `/api/bootstrap` +
-  detail endpoints (`/api/drives/:id/positions`, `/api/charges/:id/curve`,
-  `/api/charging-curve`, `/api/positions`) to the documented contract.
-- Derived math to preserve in that expansion: drive energy = range delta ×
-  `cars.efficiency`; AC/DC from `charges.charger_phases` (NULL/0 = DC);
-  geofence name over address; incomplete drives/charges excluded from
-  totals; status fields are last-known from `positions`, not live.
-- Consider trimming VIN/eid/vid from bootstrap and excluding `/api/*` from
-  any service-worker cache.
+- The real Space frontend is now ported: `public/index.html` is the full
+  single-file dashboard (all views incl. Deploy, charts, PWA), served
+  same-origin with `__TM_API__` flipped on by `server.js`. The API
+  implements its exact contract: `GET /api/bootstrap`,
+  `/api/drives/:id/positions`, `/api/charges/:id/curve`,
+  `/api/charging-curve?car_id=`, `/api/positions?car_id=&days=`,
+  `/api/health`, plus `/manifest.webmanifest`, `/icon.svg`, `/sw.js`
+  (service worker never caches `/api/*`).
+- Mock mode: `/api/bootstrap` returns a labelled `source:"mock"` payload,
+  so the UI falls back to its richer built-in mock dataset. Detail
+  endpoints return shape-complete mock points.
+- Live mode is implemented from the Space's reference server SQL
+  (read-only; never `private.tokens`, never `cars.version`; drive energy
+  = range delta x `cars.efficiency`; AC/DC from `charges.charger_phases`,
+  NULL/0 = DC; geofence name over address; status is last-known from
+  `positions`) but has **not yet been verified against a production
+  TeslaMate DB** — first deploy should compare a drive/charge against
+  Grafana. Bootstrap is one large payload (drives/charges capped at
+  10k rows, daily positions 5 years) with no server-side caching yet.
+- Bootstrap includes VIN/eid/vid (the UI displays them). Trimming those
+  is possible but would change the frontend contract.
 - Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup
   applies to the TeslaMate DB. The dashboard container is stateless.
-- When the homelab is down, the API serves clearly-labelled mock data with
-  an error field rather than a blank page.
+
+## Authentication
+
+Optional built-in HTTP Basic Auth: set both `DASHBOARD_USER` and
+`DASHBOARD_PASSWORD` and the frontend + `/api/*` require credentials
+(constant-time compare). `/api/health` stays public for the Docker
+healthcheck. If unset, auth is disabled and the server logs a warning —
+in that case put Cloudflare Access in front (recommended either way;
+Basic Auth over plain HTTP on a LAN is only as safe as the network).
 
 ## Alternative: Cloudflare Workers + Hyperdrive
 

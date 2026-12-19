@@ -8,12 +8,12 @@
   "name": "teslamate-dashboard",
   "private": true,
   "scripts": {
-    "check": "node --check src/index.js && node --check src/queries.js && node --check src/mock.js",
+    "check": "node --check server.js && node --check src/index.js && node --check src/api.js && node --check src/auth.js && node --check src/queries.js && node --check src/mock.js",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
     "test": "node --test test/*.test.js",
     "start": "node server.js"
   },
   "type": "module",
-  "version": "0.3.0"
+  "version": "0.1.0"
 }

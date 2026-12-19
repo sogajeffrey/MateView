@@ -1,5 +1,9 @@
 import { mockPayload, VIEWS } from "./mock.js";
 import { queryFor } from "./queries.js";
+import { liveBootstrap, liveDrivePositions, liveChargeCurve,
+  liveChargingCurve, livePositions, mockBootstrap, mockDrivePositions,
+  mockChargeCurve, mockChargingCurve, mockPositions } from "./api.js";
+import { authEnabled, basicAuthOk, WWW_AUTHENTICATE } from "./auth.js";
 
 const json = (obj, status=200, extra={}) => new Response(JSON.stringify(obj), {
   status, headers: { "content-type":"application/json", "cache-control":"private, max-age=0", ...extra }});
@@ -27,27 +31,54 @@ async function liveQuery(env, view, car, days) {
     return { source:"live", view, car_id:car, days, generated_at:new Date().toISOString(), rows };
   } finally { await sql.end({ timeout: 2 }).catch(()=>{}); }
 }
+async function withDb(env, fn) {
+  const { default: postgres } = await import("postgres");
+  const sql = postgres(env.HYPERDRIVE.connectionString,
+    { max: 1, fetch_types: false, prepare: false });
+  try {
+    return await fn(async (text, params = []) =>
+      ({ rows: await sql.unsafe(text, params) }));
+  } finally { await sql.end({ timeout: 2 }).catch(() => {}); }
+}
 export async function handleRequest(req, env={}, deps={}) {
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) {
     if (env.ASSETS) return env.ASSETS.fetch(req);
     return new Response("TeslaMate Dashboard — see /api/health", {headers:{"content-type":"text/plain"}});
   }
-  if (req.method !== "GET") return json({error:"read-only"}, 405);
-  if (!authorized(req, env)) return json({error:"unauthorized"}, 401);
   const view = url.pathname.slice(5) || "health";
+  if (req.method !== "GET") return json({error:"read-only"}, 405);
+  // Basic Auth (optional). Health stays public for Docker healthcheck.
+  if (view !== "health" && !basicAuthOk(req, env))
+    return json({ error: "authentication required" }, 401,
+      { "www-authenticate": WWW_AUTHENTICATE });
+  if (!authorized(req, env)) return json({error:"unauthorized"}, 401);
   if (view === "health") return json({ ok:true, mock: env.MOCK_MODE==="1" || !env.HYPERDRIVE,
-    hyperdrive: !!env.HYPERDRIVE, views: VIEWS });
-  if (view === "bootstrap") {
-    // Compatibility shim for the existing space frontend, which expects one
-    // bootstrap payload. Full-fidelity bootstrap (settings/aux/detail) is
-    // documented in README as the drop-in step when index.html is exported.
-    const carB = intParam(url.searchParams.get("car"), 1, 1, 1000);
-    const daysB = intParam(url.searchParams.get("days"), 90, 1, 3650);
-    if (env.MOCK_MODE === "1" || !env.HYPERDRIVE)
-      return json({ ...mockPayload("overview", carB, daysB), cars: mockPayload("cars").cars,
-        drives: mockPayload("drives", carB, daysB).rows, charges: mockPayload("charges", carB, daysB).rows });
-    return json({ mock: true, error: "bootstrap not yet wired live; use per-view endpoints" }, 503);
+    mode: env.MOCK_MODE==="1" || !env.HYPERDRIVE ? "mock" : "postgres",
+    hyperdrive: !!env.HYPERDRIVE, auth: authEnabled(env), views: VIEWS });
+  const useMockApi = env.MOCK_MODE === "1" || !env.HYPERDRIVE;
+  const detail = url.pathname.match(/^\/api\/(drives|charges)\/(\d+)\/(positions|curve)$/);
+  if (view === "bootstrap" || detail || view === "charging-curve" || view === "positions") {
+    const carId = intParam(url.searchParams.get("car_id") ?? url.searchParams.get("car"), 1, 1, 100000);
+    const daysP = intParam(url.searchParams.get("days"), 14, 1, 365);
+    try {
+      if (useMockApi) {
+        if (view === "bootstrap") return json(mockBootstrap());
+        if (view === "charging-curve") return json(mockChargingCurve());
+        if (view === "positions") return json(mockPositions(daysP));
+        return json(detail[1] === "drives" ? mockDrivePositions() : mockChargeCurve());
+      }
+      const run = deps.liveApi || (fn => withDb(env, fn));
+      let result;
+      if (view === "bootstrap") result = await run(q => liveBootstrap(q));
+      else if (view === "charging-curve") result = await run(q => liveChargingCurve(q, { carId }));
+      else if (view === "positions") result = await run(q => livePositions(q, { carId, days: daysP }));
+      else if (detail[1] === "drives") result = await run(q => liveDrivePositions(q, { id: Number(detail[2]) }));
+      else result = await run(q => liveChargeCurve(q, { id: Number(detail[2]) }));
+      return json(result.body, result.status);
+    } catch (e) {
+      return json({ error: String(e?.message || e).slice(0, 300) }, 500);
+    }
   }
   if (view !== "cars" && !VIEWS.includes(view)) return json({error:"unknown view", views:VIEWS}, 404);
   const car = intParam(url.searchParams.get("car"), 1, 1, 1000);
