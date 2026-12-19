@@ -4,8 +4,9 @@ Read-only TeslaMate dashboard on Cloudflare Workers (free plan), querying the
 homelab TeslaMate Postgres through **Cloudflare Tunnel + Hyperdrive**.
 No inbound ports on the homelab. Nothing here writes to the database.
 
-> Status: **prepped, not deployed.** Live mode has not been tested against
-> Jeff's actual TeslaMate DB. Mock mode is the default until Hyperdrive is bound.
+> Status: **local Docker is the chosen path (Dec 19, 2026)** — homelab Postgres
+> has no TLS, which Hyperdrive requires. Live mode not yet tested against
+> Jeff's actual TeslaMate DB.
 
 ## Architecture
 
@@ -101,3 +102,20 @@ npx wrangler dev                 # http://localhost:8787
 - Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup applies
   to the TeslaMate DB, not the Worker (stateless).
 - Rollback: `npx wrangler rollback`, or set `MOCK_MODE=1` to instantly stop DB queries.
+
+
+## Local Docker deploy (chosen path)
+
+GitHub Actions (`.github/workflows/docker.yml`) builds multi-arch
+(amd64+arm64) on push to `main` / `v*` tags and publishes to
+`ghcr.io/sogajeffrey/teslamate-dashboard:latest` (+ branch/sha/semver tags).
+First run: make the GHCR package public (or `docker login ghcr.io` in
+Portainer) so the homelab can pull it.
+
+Portainer: add service from `compose.example.yml` to the TeslaMate stack
+(same Docker network as Postgres), set `DATABASE_URL` with the
+`teslamate_ro` password and your Postgres service name as host, deploy,
+then `curl http://<host>:8080/api/health` — expect `mock:false`.
+Expose externally only via Cloudflare Tunnel HTTP route + Access
+(email policy); never port-forward 8080. `ALLOWED_EMAILS` checks the
+Cloudflare Access email header as a second gate.

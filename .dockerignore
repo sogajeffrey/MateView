@@ -1,0 +1,9 @@
+.git
+.github
+node_modules
+test
+docs
+sql
+.dev.vars
+wrangler.toml
+README.md
