@@ -1,0 +1,49 @@
+name: Cut release
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Explicit version (overrides bump), e.g. 0.2.0
+        type: string
+        required: false
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Bump version, tag, and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+          EXPLICIT: ${{ inputs.version }}
+        run: |
+          if [ -n "$EXPLICIT" ]; then
+            npm version "$EXPLICIT" --no-git-tag-version
+          else
+            npm version "$BUMP" --no-git-tag-version
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $TAG already exists"; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "Release $TAG"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin HEAD:main "$TAG"
+          gh release create "$TAG" --title "$TAG" --generate-notes
+          # GITHUB_TOKEN pushes don't trigger other workflows, but
+          # workflow_dispatch does — kick the image build for this tag.
+          gh workflow run docker.yml --ref "$TAG"
+          echo "Released $TAG" >> "$GITHUB_STEP_SUMMARY"
