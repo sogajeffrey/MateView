@@ -1664,7 +1664,7 @@ function genMock(){
 /* ---------------- app state ---------------- */
 let DATA=genMock();
 let SOURCE='mock';
-const state={carId:null,period:90,view:'overview',theme:'system',
+const state={carId:null,period:90,view:'overview',theme:(function(){try{return localStorage.getItem('tm-theme')||'system'}catch(e){return 'system'}})(),
   units:null,driveQuery:'',chargeFilter:'all',statGroup:'month',
   driveId:null,chargeId:null,tripPreset:'30',tripFrom:'',tripTo:'',
   customKwhNew:'',customMaxRange:'',
@@ -2038,7 +2038,21 @@ function carPaint(c){
   if(col.includes('silver')||col.includes('grey')||col.includes('gray')) return '#939ca7';
   return '#c8ccd2';
 }
+function teslaRenderUrl(c){
+  const models={'S':'ms','3':'m3','X':'mx','Y':'my'};
+  const m=models[String(c.model||'').toUpperCase()]||(/model\s*y/i.test(c.marketingName||c.name||'')?'my':/model\s*3/i.test(c.marketingName||c.name||'')?'m3':/model\s*x/i.test(c.marketingName||c.name||'')?'mx':/model\s*s/i.test(c.marketingName||c.name||'')?'ms':null);
+  if(!m) return null;
+  const colors={solidblack:'PBSB',black:'PBSB',obsidianblack:'PMBL',midnightsilver:'PMNG',midnightsilvermetallic:'PMNG',steelgrey:'PMNG',silver:'PMSS',silvermetallic:'PMSS',white:'PPSW',pearlwhite:'PPSW',pearlwhitemulticoat:'PPSW',deepblue:'PPSB',deepbluemetallic:'PPSB',blue:'PPSB',red:'PPMR',redmulticoat:'PPMR',quicksilver:'PN00',stealthgrey:'PN01',stealthgray:'PN01'};
+  const paint=colors[String(c.exteriorColor||'').replace(/[^a-z]/gi,'').toLowerCase()]||'PPSW';
+  return 'https://static-assets.tesla.com/v1/compositor/?model='+m+'&view=STUD_3QTR&size=800&options='+paint+'&bkba_opt=1';
+}
+window.__carSvgFallback=function(cj,uid){try{return carSvgGeneric(JSON.parse(decodeURIComponent(cj)),uid)}catch(e){return ''}};
 function carSvg(c,uid){
+  const render=teslaRenderUrl(c);
+  if(render) return '<img class="hero-car" src="'+render+'" alt="'+esc(c.name)+' render" loading="lazy" onerror="this.outerHTML=window.__carSvgFallback(this.dataset.car,this.dataset.uid)" data-car="'+encodeURIComponent(JSON.stringify(c))+'" data-uid="'+esc(uid||'')+'">';
+  return carSvgGeneric(c,uid);
+}
+function carSvgGeneric(c,uid){
   const suv=carBody(c)==='suv', paint=carPaint(c);
   const body=suv
     ?'M30 150 L42 116 Q48 102 76 98 L138 90 Q168 46 238 40 L410 40 Q478 42 524 84 L588 100 Q618 106 620 132 L618 150 Q616 161 602 161 L552 161 A56 56 0 0 0 440 161 L214 161 A56 56 0 0 0 102 161 L44 161 Q30 161 30 150 Z'
@@ -3887,7 +3901,7 @@ function unitsFromSettings(){
           pressure:s.unitOfPressure==='bar'?'bar':'psi'};
 }
 $('#themeBtn').addEventListener('click',()=>{
-  state.theme=state.theme==='system'?'light':state.theme==='light'?'dark':'system';
+  state.theme=state.theme==='system'?'light':state.theme==='light'?'dark':'system';try{localStorage.setItem('tm-theme',state.theme)}catch(e){}
   applyTheme(); renderSelectors();
   toast('Theme: '+state.theme+' (settings.theme_mode default)');
 });
