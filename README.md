@@ -5,6 +5,9 @@ next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
 and is exposed externally only through Cloudflare Tunnel + Access.
 Nothing here writes to the database.
 
+**Live demo (mock data, no database):**
+https://sogajeffrey.github.io/Teslamate-dashboard/
+
 ## Why build a new frontend?
 
 TeslaMate is excellent at collecting data, but its bundled Grafana
