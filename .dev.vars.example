@@ -1,2 +1,0 @@
-# Copy to .dev.vars for local dev only. Never commit .dev.vars.
-MOCK_MODE=1
