@@ -49,7 +49,7 @@ export async function handleRequest(req, env={}, deps={}) {
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) {
     if (env.ASSETS) return env.ASSETS.fetch(req);
-    return new Response("TeslaMate Dashboard — see /api/health", {headers:{"content-type":"text/plain"}});
+    return new Response("MateView — see /api/health", {headers:{"content-type":"text/plain"}});
   }
   const view = url.pathname.slice(5) || "health";
   if (req.method !== "GET") return json({error:"read-only"}, 405);

@@ -5,7 +5,7 @@
   "devDependencies": {
     "wrangler": "^4.0.0"
   },
-  "name": "teslamate-dashboard",
+  "name": "mateview",
   "private": true,
   "scripts": {
     "check": "node --check server.js && node --check src/index.js && node --check src/api.js && node --check src/auth.js && node --check src/queries.js && node --check src/mock.js",
@@ -15,5 +15,5 @@
     "start": "node server.js"
   },
   "type": "module",
-  "version": "1.2.2"
+  "version": "0.1.0"
 }

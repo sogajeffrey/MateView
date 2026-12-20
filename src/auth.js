@@ -24,4 +24,4 @@ export function basicAuthOk(req, env) {
   const passOk = timingSafeEqual(decoded.slice(i + 1), env.DASHBOARD_PASSWORD);
   return userOk && passOk;
 }
-export const WWW_AUTHENTICATE = 'Basic realm="TeslaMate Dashboard", charset="UTF-8"';
+export const WWW_AUTHENTICATE = 'Basic realm="MateView", charset="UTF-8"';

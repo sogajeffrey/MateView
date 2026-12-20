@@ -59,7 +59,7 @@ test("basic auth off by default, health public when on", async () => {
 test("basic auth protects api, wrong password 401 + challenge", async () => {
   const noCred = await handleRequest(req("/api/bootstrap"), AUTH);
   assert.equal(noCred.status, 401);
-  assert.match(noCred.headers.get("www-authenticate"), /Basic realm="TeslaMate Dashboard"/);
+  assert.match(noCred.headers.get("www-authenticate"), /Basic realm="MateView"/);
   assert.equal((await handleRequest(req("/api/bootstrap", basic("jeff", "wrong")), AUTH)).status, 401);
   assert.equal((await handleRequest(req("/api/bootstrap", basic("mallory", "s3cret:with:colons")), AUTH)).status, 401);
   const ok = await handleRequest(req("/api/bootstrap", basic("jeff", "s3cret:with:colons")), AUTH);

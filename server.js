@@ -23,7 +23,7 @@ if (!authEnabled(env))
 const indexHtml = (await readFile(new URL("./public/index.html", import.meta.url), "utf8"))
   .replace("window.__TM_API__ = false", "window.__TM_API__ = true");
 
-const MANIFEST = { name: "TeslaMate Dashboard", short_name: "TeslaMate",
+const MANIFEST = { name: "MateView", short_name: "TeslaMate",
   description: "Mobile frontend for TeslaMate Postgres", start_url: "/", scope: "/",
   display: "standalone", background_color: "#0b0f16", theme_color: "#0b0f16",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
@@ -32,7 +32,7 @@ const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' +
   '<rect width="512" height="512" rx="110" fill="#0b0f16"/>' +
   '<path d="M286 60 L130 292 h96 L206 452 L392 208 h-104 Z" fill="#e02335"/></svg>';
 // Network-first; /api/* is never cached (private location data).
-const SW = `const CACHE='teslamate-dashboard-v3';
+const SW = `const CACHE='mateview-v3';
 self.addEventListener('install',e=>{self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/manifest.webmanifest','/icon.svg'])))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys()

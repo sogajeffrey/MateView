@@ -1,4 +1,4 @@
-# TeslaMate Dashboard
+# MateView
 
 Read-only, mobile-friendly TeslaMate dashboard. Runs as a Docker container
 next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
@@ -6,7 +6,7 @@ and is exposed externally only through Cloudflare Tunnel + Access.
 Nothing here writes to the database.
 
 **Live demo (mock data, no database):**
-https://sogajeffrey.github.io/Teslamate-dashboard/
+https://sogajeffrey.github.io/mateview/
 
 ## Why build a new frontend?
 
@@ -56,7 +56,7 @@ deep-dive analysis; this is the everyday front door.
 ```
 Phone/browser ──HTTPS──> Cloudflare Access ──> Cloudflare Tunnel (outbound)
                                                   ▼
-                                               teslamate-dashboard container (:8080)
+                                               mateview container (:8080)
                                                   │  static frontend (public/)
                                                   │  /api/* read-only JSON
                                                   ▼  Docker network, no TLS needed
@@ -66,13 +66,13 @@ Phone/browser ──HTTPS──> Cloudflare Access ──> Cloudflare Tunnel (ou
 ## Deploy (Portainer)
 
 Image is built by GitHub Actions and published to GHCR:
-`ghcr.io/sogajeffrey/teslamate-dashboard:latest`
+`ghcr.io/sogajeffrey/mateview:latest`
 (multi-arch amd64+arm64; also `main`, `sha-<short>`, and semver tags on `v*`).
 
 > First time only: add `.github/workflows/docker.yml` via the GitHub web UI
 > (the Muse GitHub integration cannot push workflow files), wait for the
 > Actions run to go green, then make the GHCR package public
-> (Profile → Packages → teslamate-dashboard → Package settings) or
+> (Profile → Packages → mateview → Package settings) or
 > `docker login ghcr.io` on the homelab.
 
 1. **Read-only DB user** (once): run `sql/readonly-user.sql` against the
@@ -88,7 +88,7 @@ Image is built by GitHub Actions and published to GHCR:
    Open the UI, check the live badge, compare one drive and one charge
    against Grafana, confirm both cars appear.
 4. **Expose**: Cloudflare Tunnel public hostname (e.g.
-   `tesla.example.com`) → `http://teslamate-dashboard:8080`, plus a
+   `tesla.example.com`) → `http://mateview:8080`, plus a
    Cloudflare Access application on that hostname, policy = your email only.
    ⚠️ Location history is sensitive — never port-forward 8080 and never
    publish the hostname without Access.
@@ -135,7 +135,7 @@ to their base query — see Limitations.)
 npm install
 npm test
 MOCK_MODE=1 npm start            # http://localhost:8080
-# or: docker build -t teslamate-dashboard . && docker run -p 8080:8080 -e MOCK_MODE=1 teslamate-dashboard
+# or: docker build -t mateview . && docker run -p 8080:8080 -e MOCK_MODE=1 mateview
 ```
 
 ## Limitations / next steps
@@ -185,4 +185,4 @@ of the Worker hostname, then deploy. Health check:
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Not affiliated with Tesla or TeslaMate.
+AGPL-3.0-or-later — see [LICENSE](LICENSE). MateView is an independent project, not affiliated with or endorsed by Tesla, Inc. or the TeslaMate project. TeslaMate is a trademark of its respective owners; used here only to describe compatibility.

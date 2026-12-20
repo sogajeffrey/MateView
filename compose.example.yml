@@ -1,6 +1,6 @@
 services:
-  teslamate-dashboard:
-    image: ghcr.io/sogajeffrey/teslamate-dashboard:latest
+  mateview:
+    image: ghcr.io/sogajeffrey/mateview:latest
     restart: unless-stopped
     environment:
       # Same Docker network as TeslaMate Postgres; use its service name as host.
