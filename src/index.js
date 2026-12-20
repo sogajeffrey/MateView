@@ -77,14 +77,22 @@ export async function handleRequest(req, env={}, deps={}) {
       let result;
       if (view === "bootstrap") {
         // Bootstrap aggregates all cars/history (~14s on a 2-car DB).
-        // Cache 60s in-process; coalesce concurrent loads.
-        if (bootstrapCache && Date.now() - bootstrapCache.at < 60_000)
-          return json(bootstrapCache.body, 200);
-        bootstrapInflight ??= run(q => liveBootstrap(q))
-          .finally(() => { bootstrapInflight = null; });
-        result = await bootstrapInflight;
-        if (result.status === 200)
-          bootstrapCache = { at: Date.now(), body: result.body };
+        // Stale-while-revalidate: serve cache up to 10 min instantly,
+        // refresh in background after 60s; coalesce concurrent loads.
+        const refresh = () => {
+          bootstrapInflight ??= run(q => liveBootstrap(q))
+            .then(r => { if (r.status === 200)
+              bootstrapCache = { at: Date.now(), body: r.body }; return r; })
+            .finally(() => { bootstrapInflight = null; });
+          return bootstrapInflight;
+        };
+        if (bootstrapCache) {
+          if (Date.now() - bootstrapCache.at >= 60_000)
+            refresh().catch(() => {});
+          if (Date.now() - bootstrapCache.at < 600_000)
+            return json(bootstrapCache.body, 200);
+        }
+        result = await refresh();
       }
       else if (view === "charging-curve") result = await run(q => liveChargingCurve(q, { carId }));
       else if (view === "positions") result = await run(q => livePositions(q, { carId, days: daysP }));
