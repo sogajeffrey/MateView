@@ -183,7 +183,7 @@ export async function liveBootstrap(query, req={}) {
                    ORDER BY id LIMIT 1)::text = 'F' THEN (p.outside_temp::numeric) * 9/5 + 32 ELSE (p.outside_temp::numeric) END) AS outside_temp_converted,
                (CASE WHEN (SELECT unit_of_pressure FROM settings
                    ORDER BY id LIMIT 1)::text = 'psi' THEN (p.tpms_pressure_fl::numeric) * 14.5038 ELSE (p.tpms_pressure_fl::numeric) END) AS tpms_fl_converted,
-               s.state AS current_state, s.start_date AS state_since,
+               s.state AS current_state, s.start_date AS state_since, s.end_date AS state_until,
                (SELECT version FROM updates u WHERE u.car_id = c.id
                  ORDER BY u.start_date DESC LIMIT 1) AS firmware,
                (SELECT COALESCE(g.name, a.display_name)
@@ -198,8 +198,13 @@ export async function liveBootstrap(query, req={}) {
             SELECT * FROM positions WHERE car_id = c.id
              ORDER BY date DESC LIMIT 1) p ON true
           LEFT JOIN LATERAL (
-            SELECT state, start_date FROM states
-             WHERE car_id = c.id AND end_date IS NULL
+            -- Latest state row, open or closed. Filtering to
+            -- end_date IS NULL picks up stale open rows left by
+            -- TeslaFi/Teslascope imports (e.g. an 'online' row
+            -- starting at import history start, years ago) when
+            -- no newer open row exists.
+            SELECT state, start_date, end_date FROM states
+             WHERE car_id = c.id
              ORDER BY start_date DESC LIMIT 1) s ON true
          ORDER BY c.display_priority NULLS LAST, c.id`),
       // All drives, complete and incomplete (end_date/distance may
@@ -349,6 +354,7 @@ export async function liveBootstrap(query, req={}) {
         firmware: r.firmware || null,
         currentState: r.current_state || null,
         stateSince: r.state_since,
+        stateUntil: r.state_until || null,
         lastPlace: r.last_place || null,
         // Last-known values from the latest positions row.
         latest: r.seen_at ? {

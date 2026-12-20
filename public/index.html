@@ -892,7 +892,10 @@ function prettyCode(v){
     PearlWhiteMultiCoat:'Pearl White Multi-Coat',DeepBlue:'Deep Blue',
     DeepBlueMetallic:'Deep Blue Metallic',RedMultiCoat:'Red Multi-Coat',
     StealthGrey:'Stealth Grey',StealthGray:'Stealth Gray',
-    Quicksilver:'Quicksilver',SteelGrey:'Steel Grey',SilverMetallic:'Silver Metallic'};
+    Quicksilver:'Quicksilver',SteelGrey:'Steel Grey',SilverMetallic:'Silver Metallic',
+    PBSB:'Solid Black',PMBL:'Obsidian Black',PMNG:'Midnight Silver',
+    PMSS:'Silver Metallic',PPSW:'Pearl White',PPSB:'Deep Blue Metallic',
+    PPMR:'Red Multi-Coat',PN00:'Quicksilver',PN01:'Stealth Grey'};
   if(known[raw]) return known[raw];
   return raw.replace(/([a-z])([A-Z])/g,'$1 $2')
     .replace(/([A-Za-z])(\d)/g,'$1 $2').replace(/\s+/g,' ').trim();
@@ -921,7 +924,8 @@ function agoLabel(iso){ if(!iso) return '—';
   if(mins<2) return 'just now';
   if(mins<60) return mins+' min ago';
   if(mins<1440) return Math.round(mins/60)+'h ago';
-  return Math.round(mins/1440)+'d ago'; }
+  if(mins<43200) return Math.round(mins/1440)+'d ago';
+  return shortDate(iso); } // >30d: a date, not '1840d ago'
 function shortDate(iso){ return iso?dateFmtY.format(new Date(iso)):'—'; }
 
 /* ---------------- domain helpers ---------------- */
@@ -1635,22 +1639,61 @@ function carBody(c){
   if(c.body) return c.body;
   return /model\s*y|model\s*x/i.test(c.marketingName||c.name||'')?'suv':'sedan';
 }
+/* Imported cars (TeslaFi/Teslascope) can land as duplicate rows
+   with null model/exterior/trim. Borrow missing metadata from a
+   sibling record with the same VIN (or same name) for display;
+   never merge anything in the database. */
+function duplicateSibling(c){
+  if(!c||typeof DATA==='undefined'||!DATA.cars) return null;
+  return DATA.cars.find(x=>String(x.id)!==String(c.id)&&(
+    (c.vin&&x.vin&&String(x.vin)===String(c.vin))||
+    (c.name&&x.name&&x.name===c.name)))||null;
+}
+function effectiveCar(c){
+  const sib=duplicateSibling(c); if(!sib) return c;
+  const out=Object.assign({},c);
+  ['model','marketingName','trimBadging','exteriorColor','wheelType',
+   'spoilerType','vin'].forEach(k=>{ if(!out[k]&&sib[k]) out[k]=sib[k]; });
+  return out;
+}
+function vinModel(c){ const v=String(c.vin||'').toUpperCase();
+  return /^[0-9A-Z]{17}$/.test(v)&&'S3XY'.includes(v[3])?v[3]:null; }
+function vinYear(c){ const v=String(c.vin||'').toUpperCase();
+  if(!/^[0-9A-Z]{17}$/.test(v)) return null;
+  const map={A:2010,B:2011,C:2012,D:2013,E:2014,F:2015,G:2016,H:2017,
+    J:2018,K:2019,L:2020,M:2021,N:2022,P:2023,R:2024,S:2025,T:2026,
+    V:2027,W:2028,X:2029,Y:2030};
+  return map[v[9]]||null; }
+const PAINT_CODES={pbsb:'PBSB',pmbl:'PMBL',pmng:'PMNG',pmss:'PMSS',
+  ppsw:'PPSW',ppsb:'PPSB',ppmr:'PPMR',pn00:'PN00',pn01:'PN01',
+  solidblack:'PBSB',black:'PBSB',obsidianblack:'PMBL',
+  midnightsilver:'PMNG',midnightsilvermetallic:'PMNG',steelgrey:'PMNG',
+  silver:'PMSS',silvermetallic:'PMSS',white:'PPSW',pearlwhite:'PPSW',
+  pearlwhitemulticoat:'PPSW',deepblue:'PPSB',deepbluemetallic:'PPSB',
+  blue:'PPSB',red:'PPMR',redmulticoat:'PPMR',quicksilver:'PN00',
+  stealthgrey:'PN01',stealthgray:'PN01'};
+function paintCode(c){
+  c=effectiveCar(c);
+  const key=String(c.exteriorColor||'').replace(/[^a-z0-9]/gi,'').toLowerCase();
+  if(PAINT_CODES[key]) return PAINT_CODES[key];
+  // Last resort: a colour word in the car's name ('Black Pearl').
+  const name=' '+String(c.name||'').toLowerCase()+' ';
+  for(const w of ['black','white','red','blue','silver','grey','gray'])
+    if(name.includes(' '+w+' ')) return PAINT_CODES[w];
+  return null;
+}
 function carPaint(c){
   if(c.paint) return c.paint;
-  const col=(c.exteriorColor||'').toLowerCase();
-  if(col.includes('white')) return '#eef1f4';
-  if(col.includes('red')) return '#b01e28';
-  if(col.includes('blue')) return '#2b4c9b';
-  if(col.includes('black')) return '#23272e';
-  if(col.includes('silver')||col.includes('grey')||col.includes('gray')) return '#939ca7';
-  return '#c8ccd2';
+  const hex={PBSB:'#23272e',PMBL:'#1b1e24',PMNG:'#5b6470',PMSS:'#c0c6ce',
+    PPSW:'#eef1f4',PPSB:'#2b4c9b',PPMR:'#b01e28',PN00:'#aeb6bf',PN01:'#6b7280'};
+  return hex[paintCode(c)]||'#c8ccd2';
 }
-function teslaRenderUrl(c){
+function teslaRenderUrl(c0){
+  const c=effectiveCar(c0);
   const models={'S':'ms','3':'m3','X':'mx','Y':'my'};
-  const m=models[String(c.model||'').toUpperCase()]||(/model\s*y/i.test(c.marketingName||c.name||'')?'my':/model\s*3/i.test(c.marketingName||c.name||'')?'m3':/model\s*x/i.test(c.marketingName||c.name||'')?'mx':/model\s*s/i.test(c.marketingName||c.name||'')?'ms':null);
+  const m=models[String(c.model||vinModel(c)||'').toUpperCase()]||(/model\s*y/i.test(c.marketingName||c.name||'')?'my':/model\s*3/i.test(c.marketingName||c.name||'')?'m3':/model\s*x/i.test(c.marketingName||c.name||'')?'mx':/model\s*s/i.test(c.marketingName||c.name||'')?'ms':null);
   if(!m) return null;
-  const colors={solidblack:'PBSB',black:'PBSB',obsidianblack:'PMBL',midnightsilver:'PMNG',midnightsilvermetallic:'PMNG',steelgrey:'PMNG',silver:'PMSS',silvermetallic:'PMSS',white:'PPSW',pearlwhite:'PPSW',pearlwhitemulticoat:'PPSW',deepblue:'PPSB',deepbluemetallic:'PPSB',blue:'PPSB',red:'PPMR',redmulticoat:'PPMR',quicksilver:'PN00',stealthgrey:'PN01',stealthgray:'PN01'};
-  const paint=colors[String(c.exteriorColor||'').replace(/[^a-z]/gi,'').toLowerCase()]||'PPSW';
+  const paint=paintCode(c)||'PPSW';
   const wheels={aeroturbine19:'WTAS',turbine19:'WTAS',slipstream19:'WTAS',slipstream19carbon:'WTDS',arachnid21silver:'WTAS',arachnid21black:'WTAB',charcoal21:'WTSP',base19:'WT19',tempest19sonicsilver:'WTMS',cardenio19:'WS92',helixv220dark:'WY20P',helix20dark:'WY20P',induction20:'WY20P',gemini19:'WY19B',apollo19:'WY19B',ubturbine21:'WY21P',pinwheel18:'W38B',aero18:'W38B',sport19:'W39B',stiletto19:'W39B',uberturbine20:'W32P'};
   const wheel=wheels[String(c.wheelType||'').replace(/[^a-z0-9]/gi,'').toLowerCase()]
     ||({ms:'WTAS',mx:'WTAS',my:'WY19B',m3:'W38B'})[m];
@@ -1658,7 +1701,7 @@ function teslaRenderUrl(c){
   // Pre-refresh Model S (2012-2020, e.g. 75D/90D/100D): MI01 body
   // with chrome trim; without it the compositor draws the 2021+ car.
   if(m==='ms'&&(/\b(60|70|75|85|90|100)d?\b/i.test(c.trimBadging||c.marketingName||'')
-      ||(c.year&&c.year<2021))) opts.push('MI01');
+      ||((c.year||vinYear(c))&&(c.year||vinYear(c))<2021))) opts.push('MI01');
   opts.push(paint,wheel);
   return 'https://static-assets.tesla.com/v1/compositor/?model='+m+'&view=STUD_3QTR&size=800&options='+opts.join(',')+'&bkba_opt=1';
 }
@@ -1697,8 +1740,17 @@ function carSvgGeneric(c,uid){
 }
 function latestRangeKm(c){ const l=c.latest||{};
   return prefRange()==='ideal'?l.idealRangeKm:l.ratedRangeKm; }
+function stateSinceLabel(c,l){
+  if(!c.stateSince) return '';
+  const ageMs=nowRef()-new Date(c.stateSince);
+  // Stale imported state row (years old) while the car was seen
+  // recently: 'since 1840d ago' is nonsense — show last seen.
+  if(ageMs>30*86400000&&l.date&&(nowRef()-new Date(l.date))<7*86400000)
+    return ' · last seen '+agoLabel(l.date);
+  return ' · since '+agoLabel(c.stateSince);
+}
 function heroHtml(){
-  const c=car(), l=c.latest||{};
+  const c=effectiveCar(car()), l=c.latest||{};
   const soc=l.batteryLevel, usable=l.usableBatteryLevel;
   const rangeKm=latestRangeKm(c);
   const range100=(soc&&soc>5&&rangeKm)?rangeKm/soc*100:null;
@@ -1726,7 +1778,8 @@ function heroHtml(){
       prettyCode(c.exteriorColor),prettyCode(c.wheelType)]
       .filter(Boolean).join(' · '))+'</div></div>'
     +'<span class="statechip '+esc(st)+'"><span class="dot"></span>'+esc(stLabel)
-    +(c.stateSince?' · since '+agoLabel(c.stateSince):'')+'</span></div>'
+    +stateSinceLabel(c,l)+'</span></div>'
+    +(duplicateSibling(car())?'<div class="note" style="margin-top:8px">Duplicate car record detected (same VIN or name) — display metadata borrowed from the other record. Merge the records in the TeslaMate database to clean this up.</div>':'')
     +'<div class="hero-main"><div class="socwrap">'
     +'<div class="socbig">'+(soc==null?'—':Math.round(soc))+'<small>%</small></div>'
     +'<div class="soclabel">'+distU(rangeKm)+' '+prefRange()+' range'
