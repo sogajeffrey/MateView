@@ -5,6 +5,35 @@ next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
 and is exposed externally only through Cloudflare Tunnel + Access.
 Nothing here writes to the database.
 
+## Why build a new frontend?
+
+TeslaMate is excellent at collecting data, but its bundled Grafana
+dashboards were designed for a desktop monitor, not a phone. In practice:
+
+- **Grafana is painful on mobile.** Tiny tap targets, panels that need
+  pinch-zooming, dashboards that assume a wide screen. Checking "how much
+  did that drive cost?" from the couch or the car means fighting the UI.
+- **The data is scattered across ~20 dashboards.** Overview, drives,
+  charges, battery health, vampire drain, visited places — each a separate
+  Grafana board with its own variables and time picker. There's no single
+  place that answers "how are my cars doing?" at a glance.
+- **Grafana is a general tool, not a car app.** No car render, no
+  plain-English labels, raw table/column names in places, and units that
+  don't always follow your TeslaMate settings.
+- **Read-only by design.** This dashboard connects with a SELECT-only
+  Postgres user and has no write path at all, so exposing it (behind
+  Cloudflare Access) can't endanger the TeslaMate database or the cars'
+  history. Grafana, by contrast, is an admin surface.
+- **One small container.** No Grafana provisioning, no dashboard JSON to
+  maintain across TeslaMate upgrades — the queries live in this repo and
+  are versioned with the UI.
+
+So this project rebuilds every bundled Grafana dashboard as one
+mobile-first PWA: same Postgres data, same definitions (consumption,
+degradation, AC/DC split), but readable on a phone, with both cars one tap
+apart. TeslaMate + Grafana keep doing what they're good at — logging and
+deep-dive analysis; this is the everyday front door.
+
 <p>
   <img src="docs/dashboard-desktop-v2.svg" alt="TeslaMate dashboard on desktop (mock data)" width="720">
 </p>
@@ -15,8 +44,9 @@ Nothing here writes to the database.
 > Status (Dec 19, 2026): local Docker is the chosen path — homelab Postgres
 > has no TLS, which Cloudflare Hyperdrive requires. The Worker/Hyperdrive
 > variant is kept in this repo as an alternative (see bottom). Live mode
-> not yet verified against the production TeslaMate DB; mock mode is
-> clearly labelled and never presented as live.
+> verified Dec 19, 2026 against a production 2-car TeslaMate 4.5.0 DB
+> (bootstrap ~14s cold, cached 60s in-process); mock mode is clearly
+> labelled and never presented as live.
 
 ## Architecture
 
