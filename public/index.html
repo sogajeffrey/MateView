@@ -1057,7 +1057,9 @@ function vampirePeriods(){
   events.sort((a,b)=>a.t-b.t);
   const periods=[];
   starts.forEach(s=>{
-    const prev=events.filter(e=>e.t<s.t).pop();
+    let lo=0,hi=events.length-1,prev=null; // binary search last event < s.t
+    while(lo<=hi){const mid=(lo+hi)>>1;
+      if(events[mid].t<s.t){prev=events[mid];lo=mid+1;}else hi=mid-1;}
     if(!prev||prev.rangeKm==null||s.rangeKm==null) return;
     const hours=(s.t-prev.t)/3600000;
     const lossKm=prev.rangeKm-s.rangeKm;
@@ -1068,6 +1070,290 @@ function vampirePeriods(){
         energyKwh:lossKm*car().efficiency,place:s.place||prev.place});
   });
   return periods.sort((a,b)=>new Date(b.from)-new Date(a.from));
+}
+
+/* ---------------- inference (plain statistics, no AI) ----------------
+   Derived insights computed from the same bootstrap data: linear
+   regression, percentiles, medians. Estimates are labelled as such. */
+function linReg(pts){ // [{x,y}] -> {slope,intercept,n} or null
+  const p=pts.filter(q=>isFinite(q.x)&&isFinite(q.y));
+  if(p.length<3) return null;
+  const mx=avg(p.map(q=>q.x)), my=avg(p.map(q=>q.y));
+  let sxy=0,sxx=0;
+  p.forEach(q=>{sxy+=(q.x-mx)*(q.y-my); sxx+=(q.x-mx)*(q.x-mx);});
+  if(!sxx) return null;
+  const slope=sxy/sxx;
+  return {slope,intercept:my-slope*mx,n:p.length};
+}
+function percentile(arr,q){ // q 0..1, nearest-rank
+  if(!arr.length) return null;
+  const a=arr.slice().sort((x,y)=>x-y);
+  return a[clamp(Math.ceil(q*a.length)-1,0,a.length-1)];
+}
+function capacityPoints(){
+  // Projected usable capacity from each charge ending >=50%:
+  // (end rated range / end SoC x 100) x rated efficiency.
+  const c=car(), a=auxWithOverrides();
+  const pos=carPositions().slice()
+    .sort((x,y)=>new Date(x.date)-new Date(y.date));
+  const odoAt=t=>{ // latest odometer at/before t, binary search
+    let lo=0,hi=pos.length-1,best=null;
+    while(lo<=hi){const mid=(lo+hi)>>1;
+      if(new Date(pos[mid].date).getTime()<=t){best=pos[mid];lo=mid+1;}
+      else hi=mid-1;}
+    return best?best.odometerKm:null;};
+  return carCharges(0).filter(x=>isCompleteCharge(x)&&x.socEnd>=50&&x.endRatedRangeKm>0)
+    .map(x=>{
+      const cap=x.endRatedRangeKm/x.socEnd*100*c.efficiency;
+      const p={odometerKm:odoAt(new Date(x.startISO).getTime())};
+      return {t:new Date(x.startISO).getTime(),cap,
+        odoKm:p?p.odometerKm:null,
+        health:(a.usableNewKwh&&cap)?cap/a.usableNewKwh*100:null};
+    })
+    .filter(p=>p.cap>0&&(p.health==null||(p.health>=50&&p.health<=115)))
+    .sort((x,y)=>x.t-y.t);
+}
+function degradationFit(){
+  const pts=capacityPoints().filter(p=>p.health!=null);
+  if(pts.length<10) return {ok:false,reason:'only '+pts.length+' usable charge samples'};
+  const spanDays=(pts[pts.length-1].t-pts[0].t)/86400000;
+  if(spanDays<90) return {ok:false,reason:'samples span only '+Math.round(spanDays)+' days'};
+  const byTime=linReg(pts.map(p=>({x:p.t/(365.25*86400000),y:p.health})));
+  const odoPts=pts.filter(p=>p.odoKm!=null);
+  const byOdo=odoPts.length>=10
+    ?linReg(odoPts.map(p=>({x:kmToDisp(p.odoKm),y:p.health}))):null;
+  return {ok:!!byTime,pts,spanDays,byTime,byOdo,
+    reason:byTime?null:'no clear trend in the samples'};
+}
+function degradationProjectionHtml(){
+  const fit=degradationFit(), a=auxWithOverrides();
+  const head=sectionHead('Degradation projection',
+    'Straight-line fit of projected capacity from charge history');
+  if(!fit.ok)
+    return head+'<div class="card chartcard"><div class="empty">'
+      +'Not enough history yet to project degradation ('+esc(fit.reason||'')
+      +'). Needs at least 10 charges ending at 50% or more, spanning 90+ days.'
+      +'</div></div>';
+  const perYear=fit.byTime.slope; // health points per year
+  const per10k=fit.byOdo?fit.byOdo.slope*10000:null;
+  const targets=lenUnit()==='mi'?[100000,150000]:[160000,240000];
+  const projAt=v=>fit.byOdo?clamp(fit.byOdo.intercept+fit.byOdo.slope*v,0,100):null;
+  const odoNow=kmToDisp(car().latest?car().latest.odometerKm:null);
+  let cross70=null;
+  if(perYear<0){
+    const tYears=(70-fit.byTime.intercept)/perYear;
+    const when=new Date(tYears*365.25*86400000);
+    if(isFinite(when.getTime())&&when.getFullYear()<2100) cross70=when;
+  }
+  const signed=(v,dec)=>v==null?'—':(v>0?'+':'')+fmt1(v)+(dec||'');
+  const rows=[
+    ['Trend vs time',signed(perYear)+' health points / year'],
+    ['Trend vs distance',per10k==null?'—':signed(per10k)+' points / 10k '+lenUnit()],
+    ['Projected health at '+fmtInt(targets[0])+' '+lenUnit(),
+      projAt(targets[0])==null?'—':fmt1(projAt(targets[0]))+'%'
+        +(odoNow!=null&&odoNow>targets[0]?' (already past)':'')],
+    ['Projected health at '+fmtInt(targets[1])+' '+lenUnit(),
+      projAt(targets[1])==null?'—':fmt1(projAt(targets[1]))+'%'
+        +(odoNow!=null&&odoNow>targets[1]?' (already past)':'')],
+    ['70% health (warranty floor) reached',
+      cross70?shortDate(cross70.toISOString())
+        :(perYear<0?'beyond 2100 at this rate':'not on current trend')],
+    ['Fit based on',fit.pts.length+' charge samples over '
+      +fmt1(fit.spanDays/365.25)+' years']
+  ];
+  return head+'<div class="card chartcard"><div class="specrows">'
+    +rows.map(x=>'<div><span class="k">'+x[0]+'</span><span class="v">'
+      +x[1]+'</span></div>').join('')
+    +'</div><p class="note" style="margin:12px 0 0">A straight line through '
+    +'noisy per-charge capacity estimates — useful for direction and rough '
+    +'timing, not a promise. Real degradation usually flattens over time, '
+    +'so treat the 70% date as pessimistic. Current health is '
+    +(a.healthPct==null?'—':fmt1(a.healthPct)+'%')+'.</p></div>';
+}
+function dailyDistancesKm(days){
+  // Total distance per calendar day, zero-filled, oldest first.
+  const to=nowRef().getTime(), from=to-days*86400000, byDay={};
+  DATA.drives.filter(d=>String(d.carId)===String(car().id)&&isCompleteDrive(d)
+      &&inWindow(d.startISO,from,to))
+    .forEach(d=>{const k=dayKeyFmt.format(new Date(d.startISO));
+      byDay[k]=(byDay[k]||0)+d.distanceKm;});
+  const out=[];
+  for(let i=days-1;i>=0;i--)
+    out.push(byDay[dayKeyFmt.format(new Date(to-i*86400000))]||0);
+  return out;
+}
+function chargeLimitAdvisorHtml(){
+  const a=auxWithOverrides(), rangeKm=a.currentRangeKm;
+  const head=sectionHead('Charge-limit advisor',
+    'Based on how far you actually drive each day');
+  const daily=dailyDistancesKm(90);
+  const drivenDays=daily.filter(v=>v>0).length;
+  if(!rangeKm||drivenDays<14)
+    return head+'<div class="card chartcard"><div class="empty">'
+      +'Not enough recent driving to advise yet (needs 14+ driving days '
+      +'in the last 90).</div></div>';
+  const reserve=10; // keep a 10% floor under the day's driving
+  const limitFor=q=>{
+    const needKm=percentile(daily,q);
+    return clamp(Math.ceil(needKm/rangeKm*100+reserve),50,100);
+  };
+  const coverage=limit=>{ // share of days the limit covers, reserve intact
+    const usableKm=rangeKm*Math.max(0,limit-reserve)/100;
+    return daily.filter(v=>v<=usableKm).length/daily.length*100;
+  };
+  const lim95=limitFor(0.95), lim99=limitFor(0.99);
+  const rows=[
+    ['Typical day (median)',distU(percentile(daily,0.5),1)],
+    ['Busy day (95th percentile)',distU(percentile(daily,0.95),1)],
+    ['Biggest day (99th percentile)',distU(percentile(daily,0.99),1)],
+    ['Current projected range at 100%',distU(rangeKm)],
+    ['Limit covering 95% of days','<b>'+lim95+'%</b> — covers '
+      +fmtInt(coverage(lim95))+'% of your last 90 days'],
+    ['Limit covering 99% of days','<b>'+lim99+'%</b> — covers '
+      +fmtInt(coverage(lim99))+'% of your last 90 days'],
+    ['For reference: 80% limit','covers '+fmtInt(coverage(80))
+      +'% of your days · 70% covers '+fmtInt(coverage(70))+'%']
+  ];
+  return head+'<div class="card chartcard"><div class="specrows">'
+    +rows.map(x=>'<div><span class="k">'+x[0]+'</span><span class="v">'
+      +x[1]+'</span></div>').join('')
+    +'</div><p class="note" style="margin:12px 0 0">Assumes charging nightly '
+    +'and keeping a '+reserve+'% reserve. Lower daily limits are gentler on '
+    +'the pack; raise it before road trips. Based on '+drivenDays
+    +' driving days in the last 90.</p></div>';
+}
+function homeRate(){
+  try{const v=Number(localStorage.getItem('tm-home-rate'));
+    return (v>0&&v<5)?v:0.30;}catch(e){return 0.30;}
+}
+function costModel(charges){
+  // Actual billed cost where tracked; unbilled energy estimated at
+  // the home rate (AC) — DC uses its actual cost when present.
+  const complete=charges.filter(isCompleteCharge), rate=homeRate();
+  let billed=0,billedKwh=0,estKwh=0,estCost=0;
+  complete.forEach(c=>{
+    const cost=chargeCost(c), kwh=c.energyAddedKwh||0;
+    if(cost!=null){billed+=cost; billedKwh+=kwh;}
+    else{estKwh+=kwh; estCost+=kwh*rate;}
+  });
+  return {total:billed+estCost,billed,estimated:estKwh>0.5,
+    estKwh,billedKwh,rate,
+    totalKwh:sum(complete,c=>c.energyAddedKwh)};
+}
+function costPerMile(charges,distKm){
+  const m=costModel(charges);
+  const distDisp=lenUnit()==='mi'?distKm*KM_MI:distKm;
+  return Object.assign(m,{distKm,
+    centsPerUnit:(distDisp>0&&m.totalKwh>0)?m.total/distDisp*100:null});
+}
+function costPerMileHtml(charges,distKm){
+  const cpm=costPerMile(charges,distKm);
+  const head=sectionHead('Cost per '+lenUnit(),
+    periodLabel()+(cpm.estimated?' · includes estimate':''));
+  const rows=[
+    ['Energy cost per '+lenUnit(),
+      cpm.centsPerUnit==null?'—':'<b>'+fmt1(cpm.centsPerUnit)+'¢</b> / '+lenUnit()
+        +(cpm.estimated?' (estimated)':'')],
+    ['Total energy cost',money(cpm.total)+(cpm.estimated?' (estimated)':'')],
+    ['Billed (tracked) cost',money(cpm.billed)+' · '+fmtInt(cpm.billedKwh)+' kWh'],
+    ['Estimated unbilled energy',cpm.estKwh>0.5
+      ?fmtInt(cpm.estKwh)+' kWh at $'+cpm.rate.toFixed(2)+'/kWh':'none'],
+    ['Distance driven',distU(distKm)]
+  ];
+  return head+'<div class="card chartcard"><div class="specrows">'
+    +rows.map(x=>'<div><span class="k">'+x[0]+'</span><span class="v">'
+      +x[1]+'</span></div>').join('')
+    +'</div><div class="formrow" style="margin-top:14px">'
+    +'<label class="field">Home electricity rate ($/kWh)'
+    +'<input id="homeRate" type="number" min="0.01" max="4.99" step="0.01" '
+    +'value="'+cpm.rate.toFixed(2)+'"></label>'
+    +'<button class="smallbtn primary" id="applyHomeRate">Apply</button></div>'
+    +'<p class="note" style="margin:12px 0 0">Sessions with a tracked cost '
+    +'use it as-is (including tracked DC/Supercharger cost). Unbilled '
+    +'energy is estimated at your home rate — set it to your actual '
+    +'all-in price per kWh. Energy only; tires, insurance and depreciation '
+    +'are not included.</p></div>';
+}
+function vampireAnomaliesHtml(inRange){
+  const head=sectionHead('Drain anomalies',
+    'Parked periods draining more than twice the usual rate');
+  if(inRange.length<5)
+    return head+'<div class="card chartcard"><div class="empty">'
+      +'Not enough parked periods in this window to spot anomalies yet.'
+      +'</div></div>';
+  const med=median(inRange.map(p=>p.lossPerDayKm));
+  const rangeKm=auxWithOverrides().currentRangeKm;
+  const anomalies=inRange.filter(p=>med>0&&p.lossPerDayKm>2*med)
+    .sort((x,y)=>y.lossPerDayKm-x.lossPerDayKm).slice(0,10);
+  const rows=anomalies.map(p=>'<tr>'
+    +'<td><span class="strong">'+esc(p.place||'Parked')+'</span></td>'
+    +'<td>'+dayLabel(p.from)+'</td>'
+    +'<td class="num hide-sm">'+duration(p.hours*60)+'</td>'
+    +'<td class="num"><b>'+distU(p.lossPerDayKm,1)+'/day</b></td>'
+    +'<td class="num hide-sm">'+(rangeKm?fmt1(p.lossPerDayKm/rangeKm*100)+'%':'—')+'/day</td>'
+    +'<td class="num">'+fmt1(p.lossPerDayKm/med)+'× usual</td></tr>');
+  return head+'<div class="card chartcard"><p class="note" style="margin-top:0">'
+    +'Usual (median) drain: <b>'+distU(med,1)+'/day</b>'
+    +(rangeKm?' ('+fmt1(med/rangeKm*100)+'% of range per day)':'')
+    +' across '+inRange.length+' parked periods. '
+    +(anomalies.length
+      ?anomalies.length+' period'+(anomalies.length===1?'':'s')
+        +' drained over twice that — Sentry Mode, cabin overheat protection, '
+        +'preconditioning or a software update are the usual causes.'
+      :'No period drained over twice the usual rate. Nice and quiet.')
+    +'</p></div>'
+    +(rows.length?tableCard([{t:'Parked at'},{t:'From'},
+      {t:'Duration',num:1,hideSm:1},{t:'Drain rate',num:1},
+      {t:'Share of range',num:1,hideSm:1},{t:'Vs usual',num:1}],rows):'');
+}
+function weeklyDigestHtml(){
+  const now=nowRef().getTime(), wk=7*86400000;
+  const drivesIn=(a,b)=>DATA.drives.filter(d=>
+    String(d.carId)===String(car().id)&&isCompleteDrive(d)
+    &&inWindow(d.startISO,a,b));
+  const chargesIn=(a,b)=>DATA.charges.filter(c=>
+    String(c.carId)===String(car().id)&&isCompleteCharge(c)
+    &&inWindow(c.startISO,a,b));
+  const cur={d:drivesIn(now-wk,now),c:chargesIn(now-wk,now)};
+  const prev={d:drivesIn(now-2*wk,now-wk),c:chargesIn(now-2*wk,now-wk)};
+  const distKm=sum(cur.d,d=>d.distanceKm), prevKm=sum(prev.d,d=>d.distanceKm);
+  const kwh=sum(cur.c,c=>c.energyAddedKwh), prevKwh=sum(prev.c,c=>c.energyAddedKwh);
+  const cost=costModel(cur.c), prevCost=costModel(prev.c);
+  const delta=(v,p)=>{ if(!p) return '';
+    const pct=(v-p)/p*100;
+    return ' ('+(pct>=0?'+':'')+fmtInt(pct)+'% vs prior week)'; };
+  const effDrives=cur.d.filter(d=>d.distanceKm>=5*MI_KM)
+    .map(d=>({d,wh:whPer(driveEnergyKwh(d),d.distanceKm)}))
+    .filter(x=>x.wh!=null).sort((x,y)=>x.wh-y.wh);
+  const best=effDrives[0], worst=effDrives[effDrives.length-1];
+  const vampireKm=sum(vampirePeriods().filter(p=>inWindow(p.from,now-wk,now)),
+    p=>p.lossKm);
+  const fit=degradationFit();
+  const lines=[
+    'Drove <b>'+distU(distKm)+'</b> in '+cur.d.length+' drives'
+      +delta(distKm,prevKm)+'.',
+    'Charged <b>'+fmtInt(kwh)+' kWh</b> in '+cur.c.length+' sessions'
+      +delta(kwh,prevKwh)+', costing about <b>'+money(cost.total)+'</b>'
+      +(cost.estimated?' (estimated at $'+cost.rate.toFixed(2)+'/kWh home rate)':'')
+      +delta(cost.total,prevCost.total)+'.',
+    best&&worst&&best!==worst
+      ?'Most efficient drive: '+esc(best.d.startPlace)+' → '
+        +esc(best.d.endPlace)+' at <b>'+fmtInt(best.wh)+' Wh/'+lenUnit()
+        +'</b>; least efficient: '+esc(worst.d.startPlace)+' → '
+        +esc(worst.d.endPlace)+' at <b>'+fmtInt(worst.wh)+' Wh/'+lenUnit()
+        +'</b>.'
+      :'No drive over 5 '+lenUnit()+' this week to rank efficiency.',
+    'Lost <b>'+distU(vampireKm,1)+'</b> of range while parked.',
+    fit.ok
+      ?'Battery health trend: <b>'+(fit.byTime.slope>0?'+':'')
+        +fmt2(fit.byTime.slope/52)+' points this week</b> at the current '
+        +'degradation rate ('+fmt1(fit.byTime.slope)+' points/year).'
+      :'Battery degradation trend needs more charge history to call.'
+  ];
+  return sectionHead('Weekly digest','Last 7 days vs the week before')
+    +'<div class="card chartcard"><ul style="margin:0;padding-left:18px;'
+    +'line-height:1.9;font-size:14px;font-weight:600;color:var(--muted)">'
+    +lines.map(l=>'<li>'+l+'</li>').join('')+'</ul></div>';
 }
 
 /* ---------------- chart helpers (hand-authored SVG) ---------------- */
@@ -1459,7 +1745,9 @@ function viewOverview(){
     label:shortDate(p.date)+' inside '+tempU(p.insideTempC)}));
   const recentD=carDrives(0).filter(isCompleteDrive).slice(0,4);
   const recentC=carCharges(0).filter(isCompleteCharge).slice(0,3);
+  const cpm=costPerMile(charges,cons.distKm);
   return heroHtml()
+    +weeklyDigestHtml()
     +'<div style="height:14px"></div>'
     +kpiGrid([
       {k:'Distance · '+periodLabel(),v:dist(cons.distKm)+' <small>'+lenUnit()+'</small>',
@@ -1469,7 +1757,10 @@ function viewOverview(){
       {k:'Consumption gross',v:per100U(cons.grossKwh,cons.distKm).replace(' kWh',' <small>kWh')+'</small>',
        d:effU(cons.grossKwh,cons.distKm)+' incl. idle/vampire loss'},
       {k:'Charged · '+periodLabel(),v:fmtInt(cs.totalKwh)+' <small>kWh</small>',
-       d:cs.complete.length+' sessions · '+(cs.totalCost==null?'cost not tracked':money0(cs.totalCost)+' total')}
+       d:cs.complete.length+' sessions · '
+        +(cpm.centsPerUnit==null?'cost not tracked'
+          :fmt1(cpm.centsPerUnit)+'¢/'+lenUnit()+' energy'
+            +(cpm.estimated?' (est.)':''))}
     ])
     +sectionHead('Charge level',periodLabel())
     +'<div class="grid cols2">'
@@ -1860,7 +2151,9 @@ function viewChargingStats(){
     +tableCard([{t:'By energy'},{t:'Sessions',num:1},{t:'kWh',num:1},{t:'Cost',num:1,hideSm:1}],topEnergy)
     +'</div><div>'
     +tableCard([{t:'By cost'},{t:'Sessions',num:1},{t:'kWh',num:1,hideSm:1},{t:'Cost',num:1}],topCost)
-    +'</div></div>';
+    +'</div></div>'
+    +chargeLimitAdvisorHtml()
+    +costPerMileHtml(charges,cons.distKm);
 }
 
 /* ---------------- Battery Health ---------------- */
@@ -1913,6 +2206,7 @@ function viewBatteryHealth(){
         xTitle:'Odometer ('+lenUnit()+')',label:'capacity by mileage'}),
       capPts.length?'<b>'+capPts.length+'</b> sessions · latest projected <b>'
         +fmt1(capPts[0].y)+' kWh</b>':'')
+    +degradationProjectionHtml()
     +sectionHead('Original-capacity overrides','Use factory numbers instead of the estimate')
     +'<div class="card chartcard"><p class="note" style="margin-top:0">'
     +'If you know the pack’s original usable capacity or original max range, '
@@ -2767,6 +3061,7 @@ function viewVampireDrain(){
         xLabel:(i===0||i===Math.floor(buckets.length/2)||i===buckets.length-1)?
           new Intl.DateTimeFormat('en-US',{timeZone:TZ,month:'short',day:'numeric'})
             .format(new Date(b.end)):''})),{label:'vampire drain'}))
+    +vampireAnomaliesHtml(inRange)
     +sectionHead('Idle periods','Between a drive/charge ending and the next drive, no charging between')
     +tableCard([{t:'Parked at'},{t:'From'},{t:'Duration',num:1,hideSm:1},
       {t:'Range loss',num:1},{t:'Rate',num:1,hideSm:1},{t:'Energy',num:1}],rows);
@@ -3011,6 +3306,12 @@ function bindViewEvents(){
   if(clear) clear.addEventListener('click',()=>{
     state.customKwhNew=''; state.customMaxRange='';
     renderView(); toast('Overrides cleared'); });
+  const applyRate=$('#applyHomeRate');
+  if(applyRate) applyRate.addEventListener('click',()=>{
+    const v=Number($('#homeRate').value);
+    if(v>0&&v<5){try{localStorage.setItem('tm-home-rate',String(v))}catch(e){}
+      renderView(); toast('Home rate saved');}
+    else toast('Enter a rate between $0.01 and $4.99/kWh'); });
   const tripApply=$('#tripApply');
   if(tripApply) tripApply.addEventListener('click',()=>{
     state.tripFrom=$('#tripFrom').value; state.tripTo=$('#tripTo').value;
