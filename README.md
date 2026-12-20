@@ -6,7 +6,7 @@ and is exposed externally only through Cloudflare Tunnel + Access.
 Nothing here writes to the database.
 
 **Live demo (mock data, no database):**
-https://sogajeffrey.github.io/mateview/
+https://sogajeffrey.github.io/MateView/
 
 ## Why build a new frontend?
 
