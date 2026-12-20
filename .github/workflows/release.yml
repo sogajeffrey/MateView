@@ -43,7 +43,7 @@ jobs:
           git commit -m "Release $TAG"
           git tag -a "$TAG" -m "Release $TAG"
           git push origin HEAD:main "$TAG"
-          NOTES=$(printf '## Docker image\n\n[ghcr.io/%s/teslamate-dashboard:%s](https://github.com/%s/Teslamate-dashboard/pkgs/container/teslamate-dashboard)\n\n```bash\ndocker pull ghcr.io/%s/teslamate-dashboard:%s\n```\n' "${{ github.repository_owner }}" "$VERSION" "${{ github.repository_owner }}" "${{ github.repository_owner }}" "$VERSION")
+          NOTES=$(printf '## Docker image\n\n[ghcr.io/%s/mateview:%s](https://github.com/%s/mateview/pkgs/container/mateview)\n\n```bash\ndocker pull ghcr.io/%s/mateview:%s\n```\n' "${{ github.repository_owner }}" "$VERSION" "${{ github.repository_owner }}" "${{ github.repository_owner }}" "$VERSION")
           gh release create "$TAG" --title "$TAG" --generate-notes --notes "$NOTES"
           # GITHUB_TOKEN pushes don't trigger other workflows, but
           # workflow_dispatch does — kick the image build for this tag.
