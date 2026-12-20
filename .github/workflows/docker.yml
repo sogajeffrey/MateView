@@ -22,7 +22,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/teslamate-dashboard
+          images: ghcr.io/${{ github.repository_owner }}/mateview
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
