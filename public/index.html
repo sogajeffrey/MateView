@@ -413,10 +413,10 @@ footer{margin:34px 2px 10px;color:var(--faint);font-size:12.5px;font-weight:600;
 
    Data model mirrors the real Postgres schema (km, °C, kWh, bar):
    cars (+car_settings, latest positions row, current states row,
-   firmware from updates, battery-health $aux), drives,
-   charging_processes, states, updates, geofences, addresses,
+   firmware from updates, battery-health estimate), drives,
+   charging sessions, states, updates, geofences, addresses,
    daily positions. Drive energy = preferred-range delta x
-   cars.efficiency. AC/DC from charger_phases mode (NULL/0 = DC).
+   rated efficiency. AC/DC from charger phases (NULL/0 = DC).
    Live mode: GET api/bootstrap (+ per-drive / per-charge detail
    endpoints). Otherwise the deterministic mock dataset below.
    Force with ?live=1 or ?mock=1.
@@ -804,7 +804,7 @@ let DATA=genMock();
 let SOURCE='mock';
 const state={carId:null,period:90,view:'overview',theme:(function(){try{return localStorage.getItem('tm-theme')||'system'}catch(e){return 'system'}})(),
   units:null,driveQuery:'',chargeFilter:'all',statGroup:'month',
-  driveId:null,chargeId:null,tripPreset:'30',tripFrom:'',tripTo:'',
+  driveId:null,chargeId:null,tripPreset:null,tripFrom:'',tripTo:'',
   customKwhNew:'',customMaxRange:'',
   drivePoints:null,chargePoints:null,dcCurve:null,intraday:null};
 function nowRef(){ return SOURCE==='mock'?MOCK_NOW:new Date(); }
@@ -827,19 +827,65 @@ function speedU(kmh){ if(kmh==null||isNaN(kmh)) return '—';
   return fmtInt(lenUnit()==='mi'?kmh*KM_MI:kmh)+' '+(lenUnit()==='mi'?'mph':'km/h'); }
 function elevU(m){ if(m==null||isNaN(m)) return '—';
   return lenUnit()==='mi'?fmtInt(m*3.28084)+' ft':fmtInt(m)+' m'; }
-function tempU(c){ if(c==null||isNaN(c)) return '—';
+function tempU(c){ if(!validTempC(c)) return '—';
   return state.units.temp==='F'?Math.round(c*9/5+32)+'°F':Math.round(c)+'°C'; }
 function pressU(bar){ if(bar==null||isNaN(bar)) return '—';
   return state.units.pressure==='psi'?fmtInt(bar*14.5038)+' psi':fmt2(bar)+' bar'; }
 // consumption: Wh per display unit, and kWh/100 display units
-function whPer(energyKwh,distKm){ if(!energyKwh||!distKm) return null;
+function whPer(energyKwh,distKm){ if(!energyKwh||!distKm||distKm<0.5*MI_KM) return null;
   return energyKwh*1000/(lenUnit()==='mi'?distKm*KM_MI:distKm); }
 function effU(energyKwh,distKm){ const v=whPer(energyKwh,distKm);
   return v==null?'—':fmtInt(v)+' Wh/'+lenUnit(); }
-function per100(energyKwh,distKm){ if(energyKwh==null||!distKm) return null;
+function per100(energyKwh,distKm){ if(energyKwh==null||!distKm||distKm<0.5*MI_KM) return null;
   return energyKwh/(lenUnit()==='mi'?distKm*KM_MI:distKm)*100; }
 function per100U(energyKwh,distKm){ const v=per100(energyKwh,distKm);
   return v==null?'—':fmt1(v)+' kWh/100'+lenUnit(); }
+// 0/null temps are sentinel "no reading" values in live data, not
+// real 0°C readings; never plot or average them.
+function validTempC(v){ return v!=null&&isFinite(v)&&v!==0; }
+function convTempC(c){ return validTempC(c)?(state.units.temp==='F'?c*9/5+32:c):null; }
+// Cost 0 with no billing configured means "not tracked", not free.
+function chargeCost(c){
+  if(c.cost==null||!isFinite(c.cost)) return null;
+  if(c.cost>0) return c.cost;
+  const carRow=DATA.cars.find(x=>String(x.id)===String(c.carId));
+  if(chargeKind(c)==='dc'&&carRow&&carRow.carSettings&&carRow.carSettings.freeSupercharging)
+    return 0;
+  const gf=(DATA.geofences||[]).find(g=>String(g.id)===String(c.geofenceId));
+  if(gf&&gf.costPerUnit>0) return 0;
+  return null;
+}
+function costText(c){ const v=chargeCost(c); return v==null?'—':money(v); }
+function plural(n,one,many){ return n+' '+(n===1?one:many); }
+// Human labels for raw Tesla option/connector codes.
+function prettyCode(v){
+  if(v==null) return null;
+  const raw=String(v).trim();
+  if(!raw||raw==='<invalid>'||/^invalid$/i.test(raw)) return null;
+  const known={MCSingleWireCAN:'AC',IEC:'IEC',Tesla:'Tesla',
+    AeroTurbine19:'19" Aero Turbine',Turbine19:'19" Turbine',
+    Slipstream19:'19" Slipstream',Slipstream19Carbon:'19" Slipstream Carbon',
+    Arachnid21Silver:'21" Arachnid Silver',Arachnid21Black:'21" Arachnid Black',
+    HelixV220Dark:'20" Helix Dark',Helix20Dark:'20" Helix Dark',
+    Induction20:'20" Induction',Gemini19:'19" Gemini',Gemini20:'20" Gemini',
+    Apollo19:'19" Apollo',Uberturbine20:'20" Überturbine',Uberturbine21:'21" Überturbine',
+    Pinwheel18:'18" Pinwheel',Aero18:'18" Aero',Sport19:'19" Sport',
+    Stiletto19:'19" Stiletto',MidnightSilver:'Midnight Silver',
+    MidnightSilverMetallic:'Midnight Silver Metallic',SolidBlack:'Solid Black',
+    ObsidianBlack:'Obsidian Black',PearlWhite:'Pearl White',
+    PearlWhiteMultiCoat:'Pearl White Multi-Coat',DeepBlue:'Deep Blue',
+    DeepBlueMetallic:'Deep Blue Metallic',RedMultiCoat:'Red Multi-Coat',
+    StealthGrey:'Stealth Grey',StealthGray:'Stealth Gray',
+    Quicksilver:'Quicksilver',SteelGrey:'Steel Grey',SilverMetallic:'Silver Metallic'};
+  if(known[raw]) return known[raw];
+  return raw.replace(/([a-z])([A-Z])/g,'$1 $2')
+    .replace(/([A-Za-z])(\d)/g,'$1 $2').replace(/\s+/g,' ').trim();
+}
+function chargerLabel(c){
+  const brand=prettyCode(c.fastChargerBrand), type=prettyCode(c.fastChargerType);
+  if(brand&&type) return type.toLowerCase().startsWith(brand.toLowerCase())?type:brand+' '+type;
+  return brand||type||null;
+}
 function duration(min){ if(min==null||isNaN(min)) return '—';
   min=Math.round(min); if(min<60) return min+' min';
   const h=Math.floor(min/60),m=min%60;
@@ -872,11 +918,41 @@ function driveRangeDeltaKm(d){ const p=prefRange();
 function driveEnergyKwh(d){ const delta=driveRangeDeltaKm(d);
   const c=DATA.cars.find(x=>String(x.id)===String(d.carId));
   return (delta==null||!c)?null:delta*c.efficiency; }
-function chargeKind(c){ // AC/DC from charger_phases mode; home via geofence
+let inferredHomeCache={data:null,byCar:{}};
+function inferredHomeKey(carId){
+  // No geofences defined: the most frequent AC charging place for
+  // this car is almost certainly home. Infer it (labelled as such).
+  if((DATA.geofences||[]).length) return null;
+  if(inferredHomeCache.data!==DATA) inferredHomeCache={data:DATA,byCar:{}};
+  if(carId in inferredHomeCache.byCar) return inferredHomeCache.byCar[carId];
+  const groups={};
+  DATA.charges.filter(c=>String(c.carId)===String(carId)&&isCompleteCharge(c)
+      &&c.chargerPhases!=null&&c.chargerPhases!==0)
+    .forEach(c=>{const k=chargePlaceKey(c);
+      groups[k]=groups[k]||{k,n:0,kwh:0};
+      groups[k].n++; groups[k].kwh+=c.energyAddedKwh||0;});
+  const top=Object.values(groups).sort((a,b)=>b.n-a.n||b.kwh-a.kwh)[0];
+  const key=(top&&top.n>=3)?top.k:null;
+  inferredHomeCache.byCar[carId]=key;
+  return key;
+}
+function chargePlaceKey(c){
+  if(c.addressId!=null) return 'addr:'+c.addressId;
+  if(c.latitude!=null&&c.longitude!=null)
+    return 'geo:'+Number(c.latitude).toFixed(3)+','+Number(c.longitude).toFixed(3);
+  return 'place:'+(c.place||'');
+}
+function isInferredHome(c){
+  return !c._kind&&!(DATA.geofences||[]).length
+    &&c.chargerPhases!=null&&c.chargerPhases!==0
+    &&inferredHomeKey(c.carId)===chargePlaceKey(c);
+}
+function chargeKind(c){ // AC/DC from charger phases; home via geofence or inference
   if(c._kind) return c._kind;
   const isDc=c.chargerPhases==null||c.chargerPhases===0;
   if(isDc) return 'dc';
   if(c.geofenceId!=null&&/home|house|cabin/i.test(c.place||'')) return 'home';
+  if(isInferredHome(c)) return 'home';
   return 'ac'; }
 function inWindow(iso,fromMs,toMs){ const t=new Date(iso).getTime();
   return t>=fromMs&&t<=toMs; }
@@ -916,14 +992,14 @@ function periodConsumption(days){
   return consumptionFor(carDrives(days),carCharges(days),w.from,w.to); }
 function chargeCostStats(charges){
   const complete=charges.filter(isCompleteCharge);
-  const withCost=complete.filter(c=>c.cost!=null);
-  const totalCost=withCost.length?sum(withCost,c=>c.cost):null;
+  const withCost=complete.filter(c=>chargeCost(c)!=null);
+  const totalCost=withCost.length?sum(withCost,c=>chargeCost(c)):null;
   const byKind={};
   ['home','ac','dc'].forEach(k=>{
     const list=complete.filter(c=>chargeKind(c)===k);
     const kwh=sum(list,c=>c.energyAddedKwh);
-    const costList=list.filter(c=>c.cost!=null);
-    const cost=costList.length?sum(costList,c=>c.cost):null;
+    const costList=list.filter(c=>chargeCost(c)!=null);
+    const cost=costList.length?sum(costList,c=>chargeCost(c)):null;
     byKind[k]={list,kwh,cost,n:list.length,
       durationMin:sum(list,c=>c.durationMin),
       costPerKwh:(cost!=null&&kwh>0)?cost/kwh:null};
@@ -933,8 +1009,8 @@ function chargeCostStats(charges){
   return {complete,totalCost,byKind,
     totalKwh:sum(complete,c=>c.energyAddedKwh),
     totalUsedKwh:sum(complete,c=>c.energyUsedKwh),
-    superchargerCost:supercharger.length?
-      sum(supercharger.filter(c=>c.cost!=null),c=>c.cost):null,
+    superchargerCost:supercharger.some(c=>chargeCost(c)!=null)?
+      sum(supercharger.filter(c=>chargeCost(c)!=null),c=>chargeCost(c)):null,
     superchargerKwh:sum(supercharger,c=>c.energyAddedKwh)};
 }
 function auxWithOverrides(){
@@ -951,6 +1027,18 @@ function auxWithOverrides(){
     100-(a.currentCapacityKwh*100/a.usableNewKwh):null;
   a.healthPct=a.degradationPct==null?null:100-a.degradationPct;
   return a;
+}
+function dedupedUpdates(carId){
+  // Live data can carry duplicate installing/installed rows for the
+  // same version at the same timestamp; keep one (prefer completed).
+  const byKey={};
+  DATA.updates.filter(u=>String(u.carId)===String(carId)).forEach(u=>{
+    const minute=Math.floor(new Date(u.startISO).getTime()/60000);
+    const k=u.version+'@'+minute;
+    if(!byKey[k]||(!byKey[k].endISO&&u.endISO)) byKey[k]=u;
+  });
+  return Object.values(byKey)
+    .sort((a,b)=>new Date(b.startISO)-new Date(a.startISO));
 }
 function vampirePeriods(){
   // Idle gaps between a drive/charge ending and the next drive
@@ -1066,28 +1154,55 @@ function svgScatter(points,opts){
       +esc(p.label||'')+'</title></circle>';});
   return s+'</svg>';
 }
+let svgRouteSeq=0;
 function svgRoute(points,opts){
-  // Lat/lng projection plot of recorded positions (route / geomap /
-  // visited). Points come from positions/drives/charges rows.
+  // Web-Mercator plot over an OpenStreetMap tile basemap. Tiles are
+  // plain <image> elements: offline they simply fail to load and
+  // the grid underneath remains as the fallback.
   opts=opts||{};
   const W=640,H=opts.h||300,P=26;
-  const pp=points.filter(p=>p.lat!=null&&p.lng!=null);
+  const pp=points.filter(p=>p.lat!=null&&p.lng!=null&&isFinite(p.lat)&&isFinite(p.lng));
   if(!pp.length) return '<div class="empty">No recorded coordinates for this selection.</div>';
+  const merc=(lat,lng,z)=>{
+    const scale=256*Math.pow(2,z);
+    const sin=Math.sin(clamp(lat,-85,85)*Math.PI/180);
+    return {x:(lng+180)/360*scale,
+            y:(0.5-Math.log((1+sin)/(1-sin))/(4*Math.PI))*scale};
+  };
   let lat0=Math.min(...pp.map(p=>p.lat)),lat1=Math.max(...pp.map(p=>p.lat));
   let lng0=Math.min(...pp.map(p=>p.lng)),lng1=Math.max(...pp.map(p=>p.lng));
-  if(lat1-lat0<0.02){lat0-=0.01;lat1+=0.01;}
-  if(lng1-lng0<0.02){lng0-=0.01;lng1+=0.01;}
-  const midLat=(lat0+lat1)/2, kx=Math.cos(midLat*Math.PI/180);
-  const spanX=(lng1-lng0)*kx, spanY=lat1-lat0;
-  const scale=Math.min((W-2*P)/spanX,(H-2*P)/spanY);
-  const ox=(W-spanX*scale)/2, oy=(H-spanY*scale)/2;
-  const X=lng=>ox+(lng-lng0)*kx*scale;
-  const Y=lat=>H-oy-(lat-lat0)*scale;
+  if(lat1-lat0<0.01){lat0-=0.005;lat1+=0.005;}
+  if(lng1-lng0<0.01){lng0-=0.005;lng1+=0.005;}
+  // Largest zoom (<=15) whose bbox fits inside the padded viewport.
+  let zoom=15;
+  while(zoom>2){
+    const a=merc(lat1,lng0,zoom), b=merc(lat0,lng1,zoom);
+    if(b.x-a.x<=W-2*P&&b.y-a.y<=H-2*P) break;
+    zoom--;
+  }
+  const nw=merc(lat1,lng0,zoom), se=merc(lat0,lng1,zoom);
+  const cx=(nw.x+se.x)/2, cy=(nw.y+se.y)/2;
+  const X=lng=>merc(0,lng,zoom).x-cx+W/2;
+  const Y=lat=>merc(lat,0,zoom).y-cy+H/2;
+  const clipId='mapclip'+(++svgRouteSeq);
   let s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(opts.label||'route map')+'">'
+    +'<defs><clipPath id="'+clipId+'"><rect x="0" y="0" width="'+W+'" height="'+H+'" rx="14"/></clipPath></defs>'
     +'<rect class="gridbg" x="0" y="0" width="'+W+'" height="'+H+'" rx="14"/>';
   for(let i=1;i<6;i++){
     s+='<line class="axis" x1="'+(W*i/6)+'" y1="0" x2="'+(W*i/6)+'" y2="'+H+'" opacity="0.55"/>'
       +'<line class="axis" x1="0" y1="'+(H*i/6)+'" x2="'+W+'" y2="'+(H*i/6)+'" opacity="0.55"/>';}
+  // OSM tile grid covering the viewport.
+  const n=Math.pow(2,zoom);
+  const tx0=Math.floor((cx-W/2)/256), tx1=Math.floor((cx+W/2)/256);
+  const ty0=Math.max(0,Math.floor((cy-H/2)/256));
+  const ty1=Math.min(n-1,Math.floor((cy+H/2)/256));
+  s+='<g clip-path="url(#'+clipId+')">';
+  for(let tx=tx0;tx<=tx1;tx++) for(let ty=ty0;ty<=ty1;ty++){
+    const wx=((tx%n)+n)%n;
+    s+='<image href="https://tile.openstreetmap.org/'+zoom+'/'+wx+'/'+ty+'.png"'
+      +' x="'+(tx*256-cx+W/2).toFixed(1)+'" y="'+(ty*256-cy+H/2).toFixed(1)
+      +'" width="256" height="256" onerror="this.remove()"/>';
+  }
   if(opts.path&&pp.length>1)
     s+='<path d="M'+pp.map(p=>X(p.lng).toFixed(1)+' '+Y(p.lat).toFixed(1)).join(' L')
       +'" fill="none" stroke="'+COLORS.red+'" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>';
@@ -1098,9 +1213,12 @@ function svgRoute(points,opts){
       +'" stroke="var(--surface)" stroke-width="1.6" opacity="0.9"><title>'
       +esc(p.label||'')+'</title></circle>';
     if(p.text) s+='<text class="axistext" x="'+(X(p.lng)+9).toFixed(1)+'" y="'
-      +(Y(p.lat)+4).toFixed(1)+'">'+esc(p.text)+'</text>';
+      +(Y(p.lat)+4).toFixed(1)+'" style="paint-order:stroke;stroke:var(--surface);stroke-width:3px">'
+      +esc(p.text)+'</text>';
   });
-  s+='<text class="axistext" x="'+(W-10)+'" y="20" text-anchor="end">N ↑</text></svg>';
+  s+='</g>'
+    +'<text class="axistext" x="'+(W-10)+'" y="20" text-anchor="end" style="paint-order:stroke;stroke:var(--surface);stroke-width:3px">N ↑</text>'
+    +'<text class="axistext" x="'+(W-8)+'" y="'+(H-8)+'" text-anchor="end" style="paint-order:stroke;stroke:var(--surface);stroke-width:3px">© OpenStreetMap contributors</text></svg>';
   return s;
 }
 function histogram(values,binCount,fmt){
@@ -1253,9 +1371,9 @@ function heroHtml(){
   ];
   return '<div class="hero"><div class="hero-inner">'
     +'<div class="hero-top"><div><h2 class="carname">'+esc(c.name)+'</h2>'
-    +'<div class="cartrim">'+esc(c.marketingName||'')+(c.trimBadging?' · '+esc(c.trimBadging):'')
-    +(c.exteriorColor?' · '+esc(c.exteriorColor):'')
-    +(c.wheelType?' · '+esc(c.wheelType):'')+'</div></div>'
+    +'<div class="cartrim">'+esc([c.marketingName,c.trimBadging,
+      prettyCode(c.exteriorColor),prettyCode(c.wheelType)]
+      .filter(Boolean).join(' · '))+'</div></div>'
     +'<span class="statechip '+esc(st)+'"><span class="dot"></span>'+esc(stLabel)
     +(c.stateSince?' · since '+agoLabel(c.stateSince):'')+'</span></div>'
     +'<div class="hero-main"><div class="socwrap">'
@@ -1270,41 +1388,47 @@ function heroHtml(){
       +chips.map(x=>'<span class="statechip">'+esc(x)+'</span>').join('')+'</div>':'')
     +'</div><div class="hero-stats">'
     +cells.map(x=>'<div><div class="k">'+x[0]+'</div><div class="v">'+x[1]+'</div></div>').join('')
-    +'</div><div class="lastknown"><b>Last known</b> from the latest '
-    +'<span class="mono">positions</span> row, seen <b>'+esc(dayLabel(l.date))
+    +'</div><div class="lastknown"><b>Last known</b> from the car’s latest '
+    +'recorded position, seen <b>'+esc(dayLabel(l.date))
     +' ('+agoLabel(l.date)+')</b>. Lock state, Sentry, plugged-in, doors/windows, '
-    +'charge limit and time-to-full live only in TeslaMate’s in-memory model — '
-    +'they are not in Postgres, so they are not shown.</div></div>';
+    +'charge limit and time-to-full are not recorded in the database, '
+    +'so they are not shown.</div></div>';
 }
 function statesTimelineHtml(days){
-  const w=periodWindow(days);
+  // Calendar days (local), newest last; today's row is capped at
+  // now so future hours are never shown as already elapsed.
+  const now=nowRef().getTime();
+  const today=new Date(nowRef()); today.setHours(0,0,0,0);
   const rows=[];
   for(let i=days-1;i>=0;i--){
-    const dayStart=w.to-(i+1)*86400000, dayEnd=w.to-i*86400000;
+    const dayStartDate=new Date(today); dayStartDate.setDate(today.getDate()-i);
+    const dayEndDate=new Date(dayStartDate); dayEndDate.setDate(dayStartDate.getDate()+1);
+    const dayStart=dayStartDate.getTime(), dayEnd=dayEndDate.getTime();
+    const cap=Math.min(dayEnd,now);
     const segs=[];
+    const addSeg=(kind,a,b,label)=>{
+      const from=Math.max(a,dayStart), to=Math.min(b,cap);
+      if(to<=from) return;
+      segs.push({kind,from,to,label});
+    };
     DATA.states.filter(s=>String(s.carId)===String(car().id)).forEach(s=>{
-      const a=new Date(s.startISO).getTime();
-      const b=s.endISO?new Date(s.endISO).getTime():w.to;
-      if(b<dayStart||a>dayEnd) return;
-      segs.push({kind:s.state,from:Math.max(a,dayStart),to:Math.min(b,dayEnd),
-        label:s.state+' '+timeFmt.format(new Date(Math.max(a,dayStart)))});
+      addSeg(s.state,new Date(s.startISO).getTime(),
+        s.endISO?new Date(s.endISO).getTime():now,
+        s.state+' '+timeFmt.format(new Date(Math.max(new Date(s.startISO).getTime(),dayStart))));
     });
     DATA.charges.filter(c=>String(c.carId)===String(car().id)&&isCompleteCharge(c))
-      .forEach(c=>{const a=new Date(c.startISO).getTime(),b=new Date(c.endISO).getTime();
-        if(b<dayStart||a>dayEnd) return;
-        segs.push({kind:'charging',from:Math.max(a,dayStart),to:Math.min(b,dayEnd),
-          label:'Charging · '+c.place});});
+      .forEach(c=>addSeg('charging',new Date(c.startISO).getTime(),
+        new Date(c.endISO).getTime(),'Charging · '+c.place));
     DATA.drives.filter(d=>String(d.carId)===String(car().id)&&isCompleteDrive(d))
-      .forEach(d=>{const a=new Date(d.startISO).getTime(),b=new Date(d.endISO).getTime();
-        if(b<dayStart||a>dayEnd) return;
-        segs.push({kind:'driving',from:Math.max(a,dayStart),to:Math.min(b,dayEnd),
-          label:'Driving · '+d.startPlace+' → '+d.endPlace});});
+      .forEach(d=>addSeg('driving',new Date(d.startISO).getTime(),
+        new Date(d.endISO).getTime(),'Driving · '+d.startPlace+' → '+d.endPlace));
     const lab=new Intl.DateTimeFormat('en-US',{timeZone:TZ,weekday:'short',day:'numeric'})
-      .format(new Date(dayEnd-3600000));
+      .format(dayStartDate);
+    const span=dayEnd-dayStart;
     rows.push('<div class="tl-row"><div class="tl-lab">'+esc(lab)+'</div><div class="tl-track">'
       +segs.map(sg=>'<span class="tl-seg '+sg.kind+'" title="'+esc(sg.label)
-        +'" style="left:'+((sg.from-dayStart)/864000).toFixed(2)+'%;width:'
-        +Math.max(0.4,(sg.to-sg.from)/864000).toFixed(2)+'%"></span>').join('')
+        +'" style="left:'+((sg.from-dayStart)/span*100).toFixed(2)+'%;width:'
+        +Math.max(0.4,(sg.to-sg.from)/span*100).toFixed(2)+'%"></span>').join('')
       +'</div></div>');
   }
   return '<div class="timeline">'+rows.join('')+'</div>'
@@ -1329,11 +1453,9 @@ function viewOverview(){
   const buckets=bucketSeries(state.period===0?365:state.period,(a,b)=>
     sum(carCharges(0).filter(x=>isCompleteCharge(x)&&inWindow(x.startISO,a,b)),
       x=>x.energyAddedKwh));
-  const tempPts=pos.map(p=>({x:new Date(p.date).getTime(),y:
-    state.units.temp==='F'?p.outsideTempC*9/5+32:p.outsideTempC,
+  const tempPts=pos.map(p=>({x:new Date(p.date).getTime(),y:convTempC(p.outsideTempC),
     label:shortDate(p.date)+' outside '+tempU(p.outsideTempC)}));
-  const inPts=pos.map(p=>({x:new Date(p.date).getTime(),y:
-    state.units.temp==='F'?p.insideTempC*9/5+32:p.insideTempC,
+  const inPts=pos.map(p=>({x:new Date(p.date).getTime(),y:convTempC(p.insideTempC),
     label:shortDate(p.date)+' inside '+tempU(p.insideTempC)}));
   const recentD=carDrives(0).filter(isCompleteDrive).slice(0,4);
   const recentC=carCharges(0).filter(isCompleteCharge).slice(0,3);
@@ -1351,7 +1473,7 @@ function viewOverview(){
     ])
     +sectionHead('Charge level',periodLabel())
     +'<div class="grid cols2">'
-    +chartCard('Battery level','State of charge and usable SoC from positions (daily latest).',
+    +chartCard('Battery level','State of charge and usable SoC (daily latest).',
       svgLine([{points:socPts,color:COLORS.teal,area:true},
                {points:usablePts,color:COLORS.amber,dash:true,width:2}],
         {min:0,max:100,yFmt:v=>Math.round(v)+'%',label:'charge level',
@@ -1367,12 +1489,12 @@ function viewOverview(){
     +'</div>'
     +sectionHead('Temperatures & states','Last 7 days for states')
     +'<div class="grid cols2">'
-    +chartCard('Outside / inside temperature','From positions.',
+    +chartCard('Outside / inside temperature','Daily latest readings.',
       svgLine([{points:tempPts,color:COLORS.blue},
                {points:inPts,color:COLORS.red,width:2}],
         {yFmt:v=>Math.round(v)+'°',label:'temperatures'}),
       '<span style="color:var(--blue)">■</span> outside &nbsp;<span style="color:var(--red)">■</span> inside')
-    +chartCard('States timeline','online / offline / asleep from states, with charging and driving overlaid.',
+    +chartCard('States timeline','Online / offline / asleep, with charging and driving overlaid.',
       statesTimelineHtml(7))
     +'</div>'
     +sectionHead('Recent drives','<button class="linkbtn" data-goto="drives">All drives →</button>')
@@ -1408,7 +1530,8 @@ function driveRowHtml(d){
 }
 function chargeBadge(c){
   const k=chargeKind(c);
-  if(k==='home') return '<span class="badge home">Home AC</span>';
+  if(k==='home') return '<span class="badge home">Home AC'
+    +(isInferredHome(c)?' (inferred)':'')+'</span>';
   if(k==='dc') return '<span class="badge dc">DC fast</span>';
   return '<span class="badge ac">AC away</span>';
 }
@@ -1418,7 +1541,7 @@ function chargeRowHtml(c){
     +'<div class="rowmeta"><span><b>+'+fmt1(c.energyAddedKwh)+'</b> kWh</span>'
     +'<span><b>'+duration(c.durationMin)+'</b></span>'
     +'<span><b>'+(c.socStart==null?'—':Math.round(c.socStart)+'% → '+Math.round(c.socEnd)+'%')+'</b></span>'
-    +'<span><b>'+(c.cost==null?'—':money(c.cost))+'</b></span>'
+    +'<span><b>'+costText(c)+'</b></span>'
     +(c.maxPowerKw?'<span>peak '+fmtInt(c.maxPowerKw)+' kW</span>':'')+'</div>'
     +'<div class="when">'+dayLabel(c.startISO)+' · tap for Charge Details</div>'
     +'</button></div>';
@@ -1450,7 +1573,7 @@ function viewChargeLevel(){
       {k:'Time below 20%',v:socs.length?fmtInt(socs.filter(v=>v<20).length/socs.length*100)+' <small>%</small>':'—',
        d:'Share of sampled days'}
     ])
-    +sectionHead('State of charge',periodLabel()+' · positions.battery_level / usable_battery_level')
+    +sectionHead('State of charge',periodLabel())
     +chartCard('SoC + usable SoC over time','Usable SoC excludes the bottom buffer the car holds back.',
       svgLine([{points:pts.map(p=>({x:p.t,y:p.soc,
           label:shortDate(new Date(p.t).toISOString())+': '+p.soc+'%'})),
@@ -1459,10 +1582,10 @@ function viewChargeLevel(){
           label:shortDate(new Date(p.t).toISOString())+': '+p.usable+'% usable'})),
           color:COLORS.amber,dash:true,width:2}],
         {min:0,max:100,yFmt:v=>Math.round(v)+'%',label:'state of charge'}),
-      '<span style="color:var(--teal)">■</span> battery_level &nbsp;<span style="color:#d97706">■</span> usable_battery_level')
+      '<span style="color:var(--teal)">■</span> battery level &nbsp;<span style="color:#d97706">■</span> usable battery level')
     +sectionHead('Range over time',prefRange()+' range')
     +chartCard(prefRange()==='ideal'?'Ideal range':'Rated range',
-      'From positions.'+(prefRange()==='ideal'?'ideal':'rated')+'_battery_range_km.',
+      'Daily latest '+(prefRange()==='ideal'?'ideal':'rated')+' range.',
       svgLine([{points:rangePts,color:COLORS.blue,area:true}],
         {yFmt:v=>fmtInt(v),label:'range'}),
       'Current <b>'+distU(latestRangeKm(car()))+'</b>');
@@ -1479,15 +1602,14 @@ function viewCharges(){
     list=complete.filter(c=>chargeKind(c)===state.chargeFilter);
   const rows=list.slice(0,80).map(c=>'<tr class="clickable" data-charge-detail="'+c.id+'">'
     +'<td><span class="strong">'+esc(c.place)+'</span><br>'+chargeBadge(c)
-    +(c.fastChargerBrand?' <span class="badge grey">'+esc(c.fastChargerBrand)
-      +(c.fastChargerType?' '+esc(c.fastChargerType):'')+'</span>':'')+'</td>'
+    +(chargerLabel(c)?' <span class="badge grey">'+esc(chargerLabel(c))+'</span>':'')+'</td>'
     +'<td>'+dayLabel(c.startISO)+'</td>'
     +'<td class="num"><b>+'+fmt1(c.energyAddedKwh)+'</b> kWh</td>'
     +'<td class="num hide-sm">'+fmt1(c.energyUsedKwh)+' kWh</td>'
     +'<td class="num">'+(c.socStart==null?'—':Math.round(c.socStart)+'→'+Math.round(c.socEnd)+'%')+'</td>'
     +'<td class="num hide-sm">'+duration(c.durationMin)+'</td>'
     +'<td class="num hide-sm">'+(c.maxPowerKw?fmtInt(c.maxPowerKw)+' kW':'—')+'</td>'
-    +'<td class="num"><b>'+(c.cost==null?'—':money(c.cost))+'</b></td></tr>');
+    +'<td class="num"><b>'+costText(c)+'</b></td></tr>');
   const incRows=incomplete.map(c=>'<tr><td><span class="strong">'+esc(c.place)+'</span></td>'
     +'<td>'+dayLabel(c.startISO)+'</td>'
     +'<td class="num">'+(c.socStart==null?'—':Math.round(c.socStart)+'% start')+'</td>'
@@ -1502,7 +1624,7 @@ function viewCharges(){
       {k:'Energy added',v:fmtInt(cs.totalKwh)+' <small>kWh</small>',
        d:fmtInt(cs.totalUsedKwh)+' kWh used incl. losses'},
       {k:'Total cost',v:cs.totalCost==null?'—':money0(cs.totalCost),
-       d:'charging_processes.cost (geofence billing)'},
+       d:cs.totalCost==null?'Cost not tracked (no billing set up)':'From location billing'},
       {k:'Avg session',v:cs.complete.length?fmt1(cs.totalKwh/cs.complete.length)+' <small>kWh</small>':'—',
        d:cs.complete.length?duration(avg(cs.complete.map(c=>c.durationMin)))+' average duration':''}
     ])
@@ -1510,7 +1632,7 @@ function viewCharges(){
     +tableCard([{t:'Location'},{t:'Started'},{t:'Added',num:1},
       {t:'Used',num:1,hideSm:1},{t:'SoC',num:1},{t:'Duration',num:1,hideSm:1},
       {t:'Peak',num:1,hideSm:1},{t:'Cost',num:1}],rows)
-    +(incomplete.length?sectionHead('Incomplete sessions','end_date or energy missing — excluded from totals')
+    +(incomplete.length?sectionHead('Incomplete sessions','Missing end time or energy — excluded from totals')
       +tableCard([{t:'Location'},{t:'Started'},{t:'SoC',num:1},{t:'Status'}],incRows):'');
 }
 
@@ -1580,8 +1702,8 @@ function viewChargeDetails(){
     +kpiGrid([
       {k:'Energy added',v:'+'+fmt1(c.energyAddedKwh)+' <small>kWh</small>',
        d:fmt1(c.energyUsedKwh)+' kWh used incl. losses'},
-      {k:'Cost',v:c.cost==null?'—':money(c.cost),
-       d:(c.cost!=null&&c.energyAddedKwh)?'$'+(c.cost/c.energyAddedKwh).toFixed(3)+' / kWh':'Set geofence pricing in TeslaMate'},
+      {k:'Cost',v:costText(c),
+       d:(chargeCost(c)!=null&&c.energyAddedKwh)?'$'+(chargeCost(c)/c.energyAddedKwh).toFixed(3)+' / kWh':'Set location pricing in TeslaMate to track cost'},
       {k:'Duration',v:duration(c.durationMin),d:dayLabel(c.startISO)},
       {k:'Avg / peak power',v:(avgKw?fmtInt(avgKw):'—')+' <small>/ '+(c.maxPowerKw?fmtInt(c.maxPowerKw):'—')+' kW</small>',
        d:chargeKind(c)==='dc'?'DC fast charging':'AC charging'}
@@ -1592,14 +1714,15 @@ function viewChargeDetails(){
       ['Start '+prefRange()+' range',distU(prefRange()==='ideal'?c.startIdealRangeKm:c.startRatedRangeKm)],
       ['End '+prefRange()+' range',distU(prefRange()==='ideal'?c.endIdealRangeKm:c.endRatedRangeKm)],
       ['Avg outdoor temp',tempU(c.outsideTempAvgC)],
-      ['Cable / charger',esc(c.connChargeCable||'—')+(c.fastChargerBrand?' · '+esc(c.fastChargerBrand)+' '+esc(c.fastChargerType||''):'')],
+      ['Cable / charger',esc([prettyCode(c.connChargeCable),chargerLabel(c)]
+        .filter(Boolean).join(' · ')||'—')],
       ['Started',timeFmt.format(new Date(c.startISO))],
       ['Ended',c.endISO?timeFmt.format(new Date(c.endISO)):'—']]
       .map(x=>'<div><div class="k">'+x[0]+'</div><div class="v">'+x[1]+'</div></div>').join('')
     +'</div>'+socMini(c.socStart,c.socEnd,true)+'</div>'
-    +sectionHead('Charge curve','charges rows for this session')
+    +sectionHead('Charge curve','Recorded samples for this session')
     +'<div class="grid cols2">'
-    +chartCard('SoC & power','Battery level and charger_power over the session.'
+    +chartCard('SoC & power','Battery level and charging power over the session.'
       +(heaterPts.length?' Battery heater was on for the first '+duration(mins(heaterPts[heaterPts.length-1]))+'.':''),
       svgLine([{points:pts.map(p=>({x:mins(p),y:p.batteryLevel,
           label:duration(mins(p))+': '+p.batteryLevel+'%'})),
@@ -1614,7 +1737,7 @@ function viewChargeDetails(){
       esc(c.place)+(c.city?' · '+esc(c.city)+', '+esc(c.state||''):''))
     +'</div>'
     +sectionHead('DC charging curve','Average kW by SoC across DC sessions')
-    +chartCard('Avg kW vs SoC','charger_phases NULL/0 sessions only.',
+    +chartCard('Avg kW vs SoC','DC fast-charging sessions only.',
       svgLine([{points:curve,color:COLORS.amber,area:true,dots:true}],
         {yFmt:v=>fmtInt(v)+' kW',label:'DC charging curve',
          xLabels:[{x:10,label:'10%'},{x:50,label:'50%'},{x:90,label:'90%'}]}),
@@ -1626,7 +1749,8 @@ function viewChargingStats(){
   const charges=carCharges(), cs=chargeCostStats(charges);
   const cons=periodConsumption();
   const acKwh=cs.byKind.home.kwh+cs.byKind.ac.kwh;
-  const acCost=(cs.byKind.home.cost||0)+(cs.byKind.ac.cost||0);
+  const acCost=(cs.byKind.home.cost==null&&cs.byKind.ac.cost==null)?null
+    :(cs.byKind.home.cost||0)+(cs.byKind.ac.cost||0);
   const acDur=cs.byKind.home.durationMin+cs.byKind.ac.durationMin;
   const dc=cs.byKind.dc;
   const costPer100=(cs.totalCost!=null&&cons.distKm>0)?
@@ -1656,17 +1780,19 @@ function viewChargingStats(){
   // geomap bubbles by place
   const byPlace={};
   cs.complete.forEach(c=>{const k=c.place;
-    byPlace[k]=byPlace[k]||{place:k,lat:c.latitude,lng:c.longitude,kwh:0,cost:0,n:0};
-    byPlace[k].kwh+=c.energyAddedKwh||0; byPlace[k].cost+=c.cost||0; byPlace[k].n++;});
+    byPlace[k]=byPlace[k]||{place:k,lat:c.latitude,lng:c.longitude,kwh:0,cost:null,n:0};
+    byPlace[k].kwh+=c.energyAddedKwh||0;
+    if(chargeCost(c)!=null) byPlace[k].cost=(byPlace[k].cost||0)+chargeCost(c);
+    byPlace[k].n++;});
   const places=Object.values(byPlace).sort((a,b)=>b.kwh-a.kwh);
   const maxKwh=Math.max(1,...places.map(p=>p.kwh));
   const topEnergy=places.slice(0,8).map(p=>'<tr><td><span class="strong">'+esc(p.place)
     +'</span></td><td class="num">'+p.n+'</td><td class="num"><b>'+fmtInt(p.kwh)
-    +' kWh</b></td><td class="num hide-sm">'+money(p.cost)+'</td></tr>');
-  const topCost=places.slice().sort((a,b)=>b.cost-a.cost).slice(0,8)
+    +' kWh</b></td><td class="num hide-sm">'+(p.cost==null?'—':money(p.cost))+'</td></tr>');
+  const topCost=places.slice().sort((a,b)=>(b.cost||0)-(a.cost||0)).slice(0,8)
     .map(p=>'<tr><td><span class="strong">'+esc(p.place)+'</span></td><td class="num">'
       +p.n+'</td><td class="num hide-sm">'+fmtInt(p.kwh)+' kWh</td><td class="num"><b>'
-      +money(p.cost)+'</b></td></tr>');
+      +(p.cost==null?'—':money(p.cost))+'</b></td></tr>');
   let curve;
   if(SOURCE==='postgres'&&state.dcCurve&&state.dcCurve.carId===car().id){
     curve=state.dcCurve.curve.map(p=>({x:p.soc,y:p.avgKw,
@@ -1695,17 +1821,18 @@ function viewChargingStats(){
     ])
     +'<div style="height:12px"></div>'
     +kpiGrid([
-      {k:'Avg cost / kWh AC',v:acKwh>0?'$'+(acCost/acKwh).toFixed(3):'—',
+      {k:'Avg cost / kWh AC',v:(acCost!=null&&acKwh>0)?'$'+(acCost/acKwh).toFixed(3):'—',
        d:fmtInt(acKwh)+' kWh · '+duration(acDur)+' plugged in'},
       {k:'Avg cost / kWh DC',v:dc.costPerKwh==null?'—':'$'+dc.costPerKwh.toFixed(3),
        d:fmtInt(dc.kwh)+' kWh · '+duration(dc.durationMin)+' fast charging'},
       {k:'Supercharger energy',v:fmtInt(cs.superchargerKwh)+' <small>kWh</small>',
        d:cs.totalKwh?fmtInt(cs.superchargerKwh/cs.totalKwh*100)+'% of all energy':'—'},
       {k:'Home share',v:cs.totalKwh?fmtInt(cs.byKind.home.kwh/cs.totalKwh*100)+' <small>%</small>':'—',
-       d:fmtInt(cs.byKind.home.kwh)+' kWh at geofenced home locations'}
+       d:fmtInt(cs.byKind.home.kwh)+' kWh at home'
+        +((DATA.geofences||[]).length?'':' (inferred — most frequent AC location)')}
     ])
-    +sectionHead('AC vs DC','Energy, duration and cost by charger_phases mode')
-    +chartCard('Where the energy comes from','Home and AC-away are AC; Supercharger/DC is charger_phases NULL/0.',
+    +sectionHead('AC vs DC','Energy, duration and cost by charging type')
+    +chartCard('Where the energy comes from','Home and AC away are AC; Supercharger sessions are DC fast charging.',
       '<div class="splitbar">'
       +[['home','#2563eb'],['ac','var(--teal)'],['dc','#d97706']]
         .filter(x=>cs.byKind[x[0]].kwh>0)
@@ -1718,10 +1845,10 @@ function viewChargingStats(){
     +chartCard('When charging happens','Darker = more energy added.',heatHtml)
     +sectionHead('Charging map & curve','Bubble size = kWh added')
     +'<div class="grid cols2">'
-    +chartCard('Charging by location','Geofence names label home locations; others use addresses.display_name.',
+    +chartCard('Charging by location','Bubble size = energy added at each place.',
       svgRoute(places.filter(p=>p.lat!=null).map(p=>({lat:p.lat,lng:p.lng,
         r:4+11*Math.sqrt(p.kwh/maxKwh),color:COLORS.amber,
-        label:p.place+': '+fmtInt(p.kwh)+' kWh, '+money(p.cost)})),
+        label:p.place+': '+fmtInt(p.kwh)+' kWh'+(p.cost==null?'':', '+money(p.cost))})),
         {label:'charging geomap'}))
     +chartCard('DC charging curve','Average kW by SoC, DC sessions only.',
       svgLine([{points:curve,color:COLORS.amber,area:true,dots:true}],
@@ -1764,16 +1891,16 @@ function viewBatteryHealth(){
       ['Max rated range — new',distU(a.maxRangeNewKm)],
       ['Current rated range at 100%',distU(a.currentRangeKm)],
       ['Battery health',a.healthPct==null?'—':fmt1(a.healthPct)+'%'],
-      ['Efficiency factor (cars.efficiency)',
-        fmt1(c.efficiency*1000)+' Wh/km · '+fmtInt(c.efficiency*1000*MI_KM)+' Wh/mi'],
+      ['Rated efficiency factor',
+        fmtInt(c.efficiency*1000*(lenUnit()==='mi'?MI_KM:1))+' Wh/'+lenUnit()],
       ['Charge-history samples',a.samples?fmtInt(a.samples)+' sessions ≥50% end SoC':'—']]
       .map(x=>'<div><span class="k">'+x[0]+'</span><span class="v">'+x[1]+'</span></div>').join('')
     +'</div></div>'+healthBar
-    +'<p class="note" style="margin:14px 0 0">Derived the Grafana way ($aux): '
-    +'<b>MaxRangeNew</b> and <b>CurrentRange</b> are projected 100% rated ranges from '
-    +'charge history, <b>UsableNew = MaxRangeNew × efficiency</b>, '
-    +'<b>CurrentCapacity = CurrentRange × efficiency</b>, and '
-    +'<b>degradation = 100 − (CurrentCapacity × 100 / UsableNew)</b>. '
+    +'<p class="note" style="margin:14px 0 0">How this is estimated: '
+    +'the best projected 100% rated range seen early in the charge history is '
+    +'treated as the original range, and recent charges give the current '
+    +'projected range. Capacity is range × the rated efficiency factor, and '
+    +'degradation is the percentage lost between the two. '
     +'It is an estimate — temperature and calibration move it.</p></div>'
     +sectionHead('Capacity by mileage','Projected usable kWh from charges ending ≥50%')
     +chartCard('Capacity vs odometer','Each point is one charging session.',
@@ -1781,11 +1908,10 @@ function viewBatteryHealth(){
         xTitle:'Odometer ('+lenUnit()+')',label:'capacity by mileage'}),
       capPts.length?'<b>'+capPts.length+'</b> sessions · latest projected <b>'
         +fmt1(capPts[0].y)+' kWh</b>':'')
-    +sectionHead('Original-capacity overrides','Grafana $custom_kwh_new / $custom_max_range')
+    +sectionHead('Original-capacity overrides','Use factory numbers instead of the estimate')
     +'<div class="card chartcard"><p class="note" style="margin-top:0">'
     +'If you know the pack’s original usable capacity or original max range, '
-    +'enter it here (or set <span class="mono">CUSTOM_KWH_NEW</span> / '
-    +'<span class="mono">CUSTOM_MAX_RANGE</span> on the container) and degradation '
+    +'enter it here and degradation '
     +'recomputes against your numbers instead of the charge-history estimate.</p>'
     +'<div class="formrow">'
     +'<label class="field">Original usable kWh<input id="customKwh" type="number" min="1" step="0.1" placeholder="e.g. 75" value="'+esc(state.customKwhNew)+'"></label>'
@@ -1801,29 +1927,31 @@ function viewProjectedRange(){
   const pts=carPositions().filter(p=>p.batteryLevel>=20)
     .map(p=>{const rangeKm=prefRange()==='ideal'?p.idealRangeKm:p.ratedRangeKm;
       return {date:p.date,odoKm:p.odometerKm,soc:p.batteryLevel,
-        tempC:p.outsideTempC,projKm:rangeKm/p.batteryLevel*100};});
+        tempC:p.outsideTempC,
+        projKm:(rangeKm>0)?rangeKm/p.batteryLevel*100:null};})
+    .filter(p=>p.projKm!=null&&isFinite(p.projKm)&&p.projKm>0);
   const latest=pts[pts.length-1];
   const byMileage=pts.map(p=>({x:kmToDisp(p.odoKm),y:kmToDisp(p.projKm),
     label:shortDate(p.date)+': '+distU(p.projKm)+' projected'}));
   const bySoc=pts.map(p=>({x:p.soc,y:kmToDisp(p.projKm),
     label:p.soc+'% SoC: '+distU(p.projKm)+' projected'}));
-  const byTemp=pts.map(p=>({x:state.units.temp==='F'?p.outsideTempC*9/5+32:p.outsideTempC,
-    y:kmToDisp(p.projKm),
-    label:tempU(p.outsideTempC)+': '+distU(p.projKm)+' projected'}));
+  const byTemp=pts.filter(p=>validTempC(p.tempC))
+    .map(p=>({x:convTempC(p.tempC),y:kmToDisp(p.projKm),
+      label:tempU(p.tempC)+': '+distU(p.projKm)+' projected'}));
   const trend=pts.slice(-180).map(p=>({x:new Date(p.date).getTime(),y:kmToDisp(p.projKm),
     label:shortDate(p.date)+': '+distU(p.projKm)}));
   return kpiGrid([
       {k:'Projected 100% range',v:latest?dist(latest.projKm)+' <small>'+lenUnit()+'</small>':'—',
-       d:'range / battery_level × 100, latest position'},
+       d:'Current range scaled to a full charge, latest reading'},
       {k:'Median projection',v:pts.length?dist(median(pts.map(p=>p.projKm)))+' <small>'+lenUnit()+'</small>':'—',
-       d:'Positions at ≥20% SoC, all history'},
+       d:'Readings at ≥20% charge, all history'},
       {k:'Original max range',v:dist(auxWithOverrides().maxRangeNewKm)+' <small>'+lenUnit()+'</small>',
-       d:'From Battery Health $aux'},
+       d:'Estimated from early charge history'},
       {k:'Odometer',v:dist(c.latest?c.latest.odometerKm:null)+' <small>'+lenUnit()+'</small>',
-       d:'Latest positions row'}
+       d:'Latest recorded reading'}
     ])
     +sectionHead('Projected range trend','Last 180 sampled days')
-    +chartCard('Projected 100% '+prefRange()+' range','Daily latest positions, SoC ≥20%.',
+    +chartCard('Projected 100% '+prefRange()+' range','Daily latest readings at ≥20% charge.',
       svgLine([{points:trend,color:COLORS.teal,area:true}],
         {yFmt:v=>fmtInt(v),label:'projected range trend'}))
     +sectionHead('What moves the projection','Mileage, SoC and temperature')
@@ -1882,7 +2010,7 @@ function viewDrives(){
       {t:'Temp',num:1,hideSm:1}],rows)
       :'<div class="card"><div class="empty">No drives match “'+esc(state.driveQuery)
         +'” in this window. Try a shorter place name, or widen the time range.</div></div>')
-    +(incomplete.length?sectionHead('Incomplete drives','end_date or distance missing — excluded from totals')
+    +(incomplete.length?sectionHead('Incomplete drives','Missing end time or distance — excluded from totals')
       +tableCard([{t:'Route'},{t:'Started'},{t:'Status'}],incRows):'');
 }
 
@@ -1916,7 +2044,7 @@ function viewDriveStats(){
     +'<div style="height:12px"></div>'
     +kpiGrid([
       {k:'Max speed',v:speeds.length?fmtInt(Math.max(...speeds))+' <small>'+(lenUnit()==='mi'?'mph':'km/h')+'</small>':'—',
-       d:'Highest drives.speed_max in window'},
+       d:'Highest recorded speed in window'},
       {k:'Extrapolated / month',v:dist(perDayKm*30.44)+' <small>'+lenUnit()+'</small>',
        d:'At the current daily rate'},
       {k:'Extrapolated / year',v:dist(perDayKm*365.25)+' <small>'+lenUnit()+'</small>',
@@ -1932,7 +2060,7 @@ function viewDriveStats(){
         xLabel:(i===0||i===Math.floor(buckets.length/2)||i===buckets.length-1)?
           new Intl.DateTimeFormat('en-US',{timeZone:TZ,month:'short',day:'numeric'})
             .format(new Date(b.end)):''})),{label:'distance per period'}))
-    +chartCard('Max-speed histogram','Distribution of drives.speed_max.',
+    +chartCard('Max-speed histogram','Distribution of each drive’s top speed.',
       histogram(speeds,12,v=>fmtInt(v)),
       speeds.length?'Median max speed <b>'+fmtInt(median(speeds))+' '
         +(lenUnit()==='mi'?'mph':'km/h')+'</b>':'')
@@ -2008,7 +2136,7 @@ function viewDriveDetails(){
       {k:'Energy consumed net',v:fmt1(energy)+' <small>kWh</small>',
        d:per100U(energy,d.distanceKm)+' · '+effU(energy,d.distanceKm)},
       {k:'Regen recovered',v:fmt1(regenKwh)+' <small>kWh</small>',
-       d:'Integrated from negative positions.power'},
+       d:'Recovered while slowing down'},
       {k:'Max speed / power',v:speedU(d.speedMaxKmh),
        d:'Power '+fmtInt(d.powerMinKw)+' to +'+fmtInt(d.powerMaxKw)+' kW'}
     ])
@@ -2025,7 +2153,7 @@ function viewDriveDetails(){
         +(d.endISO?timeFmt.format(new Date(d.endISO)):'—')]]
       .map(x=>'<div><div class="k">'+x[0]+'</div><div class="v">'+x[1]+'</div></div>').join('')
     +'</div>'+socMini(d.socStart,d.socEnd,false)+'</div>'
-    +sectionHead('Route & telemetry','positions rows for this drive')
+    +sectionHead('Route & telemetry','Recorded samples for this drive')
     +chartCard('Route map','Recorded latitude/longitude, start to finish.',
       svgRoute(pts.map((p,i)=>({lat:p.latitude,lng:p.longitude,
         label:duration(mins(p))+' · '+speedU(p.speedKmh),
@@ -2043,19 +2171,17 @@ function viewDriveDetails(){
         {yFmt:v=>fmtInt(v),label:'speed and power'}),
       '<span style="color:var(--blue)">■</span> speed '+(lenUnit()==='mi'?'mph':'km/h')
       +' &nbsp;<span style="color:var(--red)">■</span> power kW')
-    +chartCard('Elevation','positions.elevation over the drive.',
+    +chartCard('Elevation','Recorded elevation over the drive.',
       svgLine([{points:pts.map(p=>({x:mins(p),
           y:lenUnit()==='mi'?p.elevationM*3.28084:p.elevationM,
           label:duration(mins(p))+': '+elevU(p.elevationM)})),
           color:COLORS.violet,area:true}],
         {yFmt:v=>fmtInt(v),label:'elevation'}),
       'Ascent <b>'+elevU(d.ascentM)+'</b> · descent <b>'+elevU(d.descentM)+'</b>')
-    +chartCard('Inside / outside temperature','positions temps during the drive.',
-      svgLine([{points:pts.map(p=>({x:mins(p),
-          y:state.units.temp==='F'?p.outsideTempC*9/5+32:p.outsideTempC,
+    +chartCard('Inside / outside temperature','Recorded temperatures during the drive.',
+      svgLine([{points:pts.map(p=>({x:mins(p),y:convTempC(p.outsideTempC),
           label:'Outside '+tempU(p.outsideTempC)})),color:COLORS.blue},
-        {points:pts.map(p=>({x:mins(p),
-          y:state.units.temp==='F'?p.insideTempC*9/5+32:p.insideTempC,
+        {points:pts.map(p=>({x:mins(p),y:convTempC(p.insideTempC),
           label:'Inside '+tempU(p.insideTempC)})),color:COLORS.red,width:2}],
         {yFmt:v=>Math.round(v)+'°',label:'drive temperatures'}))
     +chartCard('Speed histogram','Time-weighted speed distribution.',
@@ -2072,7 +2198,7 @@ function viewEfficiency(){
   // temperature vs efficiency bins
   const tempBins=[[-99,0],[0,5],[5,10],[10,15],[15,20],[20,25],[25,99]];
   const tempRows=tempBins.map(b=>{
-    const list=drives.filter(d=>d.outsideTempAvgC>=b[0]&&d.outsideTempAvgC<b[1]);
+    const list=drives.filter(d=>validTempC(d.outsideTempAvgC)&&d.outsideTempAvgC>=b[0]&&d.outsideTempAvgC<b[1]);
     const km=sum(list,d=>d.distanceKm), kwh=sum(list,d=>driveEnergyKwh(d));
     const label=(b[0]===-99?'Below '+tempU(b[1]):b[1]===99?tempU(b[0])+'+'
       :tempU(b[0])+' – '+tempU(b[1]));
@@ -2098,9 +2224,11 @@ function viewEfficiency(){
   }).filter(r=>r.n>0);
   const ratedWhKm=c.efficiency*1000;
   const idealWhKm=ratedWhKm/1.045;
+  const whDisp=whKm=>whKm*(lenUnit()==='mi'?MI_KM:1);
+  const per100Disp=kwhKm=>kwhKm*100*(lenUnit()==='mi'?MI_KM:1);
   return kpiGrid([
-      {k:'Efficiency factor',v:fmtInt(ratedWhKm)+' <small>Wh/km</small>',
-       d:'cars.efficiency = '+c.efficiency+' kWh/km rated'},
+      {k:'Efficiency factor',v:fmtInt(whDisp(ratedWhKm))+' <small>Wh/'+lenUnit()+'</small>',
+       d:'Rated consumption factor for this car'},
       {k:'Avg consumption net',v:per100U(cons.netKwh,cons.distKm).replace(' kWh',' <small>kWh')+'</small>',
        d:effU(cons.netKwh,cons.distKm)+' driving only'},
       {k:'Avg consumption gross',v:per100U(cons.grossKwh,cons.distKm).replace(' kWh',' <small>kWh')+'</small>',
@@ -2110,10 +2238,10 @@ function viewEfficiency(){
     ])
     +'<div style="height:12px"></div>'
     +kpiGrid([
-      {k:'Rated efficiency',v:fmtInt(ratedWhKm*MI_KM)+' <small>Wh/mi</small>',
-       d:fmt1(c.efficiency*100)+' kWh/100km derived'},
-      {k:'Ideal efficiency',v:fmtInt(idealWhKm*MI_KM)+' <small>Wh/mi</small>',
-       d:fmt1(idealWhKm/10)+' kWh/100km derived from ideal/rated ratio'},
+      {k:'Rated efficiency',v:fmtInt(whDisp(ratedWhKm))+' <small>Wh/'+lenUnit()+'</small>',
+       d:fmt1(per100Disp(c.efficiency))+' kWh/100'+lenUnit()+' derived'},
+      {k:'Ideal efficiency',v:fmtInt(whDisp(idealWhKm))+' <small>Wh/'+lenUnit()+'</small>',
+       d:fmt1(per100Disp(idealWhKm/1000))+' kWh/100'+lenUnit()+' derived from ideal/rated ratio'},
       {k:'Net vs rated',v:(cons.distKm?fmtInt(per100(cons.netKwh,cons.distKm)/
           (lenUnit()==='mi'?c.efficiency*100*MI_KM:c.efficiency*100)*100):'—')
         +' <small>% of rated</small>',
@@ -2145,8 +2273,11 @@ function viewEfficiency(){
 
 /* ---------------- Locations ---------------- */
 function viewLocations(){
-  const drives=DATA.drives.filter(d=>String(d.carId)===String(car().id)&&isCompleteDrive(d));
-  const charges=DATA.charges.filter(c=>String(c.carId)===String(car().id)&&isCompleteCharge(c));
+  const w=periodWindow(state.period);
+  const drives=DATA.drives.filter(d=>String(d.carId)===String(car().id)&&isCompleteDrive(d)
+    &&inWindow(d.startISO,w.from,w.to));
+  const charges=DATA.charges.filter(c=>String(c.carId)===String(car().id)&&isCompleteCharge(c)
+    &&inWindow(c.startISO,w.from,w.to));
   const visitedAddrIds=new Set();
   drives.forEach(d=>{if(d.startAddressId)visitedAddrIds.add(d.startAddressId);
     if(d.endAddressId)visitedAddrIds.add(d.endAddressId);});
@@ -2176,7 +2307,8 @@ function viewLocations(){
   const gfRows=DATA.geofences.map(g=>{
     const list=charges.filter(c=>String(c.geofenceId)===String(g.id));
     const kwh=sum(list,c=>c.energyAddedKwh);
-    const cost=sum(list.filter(c=>c.cost!=null),c=>c.cost);
+    const costList=list.filter(c=>chargeCost(c)!=null);
+    const cost=costList.length?sum(costList,c=>chargeCost(c)):null;
     return '<tr><td><span class="strong">'+esc(g.name)+'</span></td>'
       +'<td class="hide-sm">'+fmtInt(g.radiusM)+' m</td>'
       +'<td class="hide-sm">'+(g.billingType==='per_kwh'
@@ -2184,14 +2316,14 @@ function viewLocations(){
       +(g.sessionFee?' + '+money(g.sessionFee)+' fee':'')+'</td>'
       +'<td class="num">'+list.length+'</td>'
       +'<td class="num">'+fmtInt(kwh)+' kWh</td>'
-      +'<td class="num"><b>'+money(cost)+'</b></td></tr>';});
+      +'<td class="num"><b>'+(cost==null?'—':money(cost))+'</b></td></tr>';});
   return kpiGrid([
-      {k:'Addresses',v:fmtInt(addrs.length),d:'Distinct addresses visited (lifetime)'},
-      {k:'Cities',v:fmtInt(cities.size),d:'Distinct cities in addresses'},
-      {k:'States / regions',v:fmtInt(statesSet.size),d:'Distinct states in addresses'},
+      {k:'Addresses',v:fmtInt(addrs.length),d:'Distinct addresses visited · '+periodLabel()},
+      {k:'Cities',v:fmtInt(cities.size),d:'Distinct cities visited · '+periodLabel()},
+      {k:'States / regions',v:fmtInt(statesSet.size),d:'Distinct states visited · '+periodLabel()},
       {k:'Countries',v:fmtInt(countries.size),d:Array.from(countries).join(', ')||'—'}
     ])
-    +sectionHead('Top places','Lifetime drive destinations')
+    +sectionHead('Top places',periodLabel()+' drive destinations')
     +'<div class="grid cols2"><div>'
     +tableCard([{t:'Top cities'},{t:'Drives',num:1}],
       topCities.map(x=>'<tr><td><span class="strong">'+esc(x[0])
@@ -2203,10 +2335,12 @@ function viewLocations(){
     +'</div></div>'
     +sectionHead('Last visited','Most recent arrival per place')
     +tableCard([{t:'Place'},{t:'City',hideSm:1},{t:'Last visited',num:1}],lastVisited)
-    +sectionHead('Geofences','Names label locations everywhere; billing drives charge cost')
-    +tableCard([{t:'Geofence'},{t:'Radius',hideSm:1},{t:'Billing',hideSm:1},
+    +sectionHead('Saved places','Named locations and their charging prices'
+      +((DATA.geofences||[]).length?'':' — none defined yet, so home is inferred from the most frequent AC charging place'))
+    +(gfRows.length?tableCard([{t:'Saved place'},{t:'Radius',hideSm:1},{t:'Billing',hideSm:1},
       {t:'Charges',num:1},{t:'Energy',num:1},{t:'Charge cost',num:1}],gfRows)
-    +sectionHead('Addresses','Automatic lookup display via addresses.display_name')
+      :'<div class="card"><div class="empty">No saved places defined yet.</div></div>')
+    +sectionHead('Addresses','Places visited · '+periodLabel())
     +tableCard([{t:'Display name'},{t:'City',hideSm:1},{t:'State',hideSm:1},{t:'Country'}],addrRows);
 }
 
@@ -2221,17 +2355,17 @@ function viewMileage(){
       d=>d.distanceKm)));
   return kpiGrid([
       {k:'Odometer now',v:dist(car().latest?car().latest.odometerKm:null)+' <small>'+lenUnit()+'</small>',
-       d:'Latest positions.odometer'},
+       d:'Latest recorded odometer'},
       {k:'Driven · '+periodLabel(),v:(first&&last)?dist(last.odometerKm-first.odometerKm)+' <small>'+lenUnit()+'</small>':'—',
        d:'Odometer delta over the window'},
       {k:'Logged distance',v:dist(periodConsumption().distKm)+' <small>'+lenUnit()+'</small>',
-       d:'Sum of drives.distance in window'},
+       d:'Sum of logged drive distances in window'},
       {k:'Lifetime logged',v:dist(sum(DATA.drives.filter(d=>
           String(d.carId)===String(car().id)&&isCompleteDrive(d)),d=>d.distanceKm))
         +' <small>'+lenUnit()+'</small>',d:'All drives on record'}
     ])
     +sectionHead('Odometer over time',periodLabel())
-    +chartCard('Odometer','Daily latest positions.odometer.',
+    +chartCard('Odometer','Daily latest odometer reading.',
       svgLine([{points:pts.map(p=>({x:new Date(p.date).getTime(),
           y:kmToDisp(p.odometerKm),
           label:shortDate(p.date)+': '+distU(p.odometerKm)})),
@@ -2277,7 +2411,7 @@ function viewStates(){
        d:fmtInt(durations.asleep)+' h asleep · '+fmtInt(durations.offline)+' h offline'}
     ])
     +sectionHead('States timeline','Last 14 days · charging and driving overlaid')
-    +chartCard('online / offline / asleep','From the states table (end_date NULL = current).',
+    +chartCard('Online / offline / asleep','Recorded state changes, capped at now for today.',
       statesTimelineHtml(14))
     +sectionHead('State history','Most recent first')
     +tableCard([{t:'State'},{t:'Started'},{t:'Ended',hideSm:1},{t:'Duration',num:1}],rows);
@@ -2286,8 +2420,8 @@ function viewStates(){
 /* ---------------- Statistics ---------------- */
 function viewStatistics(){
   const group=state.statGroup;
-  const drives=carDrives(0).filter(isCompleteDrive);
-  const charges=carCharges(0).filter(isCompleteCharge);
+  const drives=carDrives().filter(isCompleteDrive);
+  const charges=carCharges().filter(isCompleteCharge);
   function keyOf(iso){
     const d=new Date(iso);
     if(group==='total') return 'Total';
@@ -2312,7 +2446,7 @@ function viewStatistics(){
   const rows=list.map(g=>{
     const cons=consumptionFor(g.drives,g.charges,g.from,g.to);
     const cs=chargeCostStats(g.charges);
-    const temps=g.drives.map(d=>d.outsideTempAvgC).filter(v=>v!=null);
+    const temps=g.drives.map(d=>d.outsideTempAvgC).filter(validTempC);
     return '<tr><td><span class="strong">'+esc(g.key)+'</span></td>'
       +'<td class="num">'+g.drives.length+'</td>'
       +'<td class="num"><b>'+distU(cons.distKm)+'</b></td>'
@@ -2327,8 +2461,9 @@ function viewStatistics(){
     +[['total','Total'],['year','Year'],['month','Month'],['week','Week'],['day','Day']]
       .map(g=>'<button data-stat-group="'+g[0]+'" aria-pressed="'
         +(group===g[0])+'">'+g[1]+'</button>').join('')
-    +'</div><span class="note">Gross uses the shared definition (charged energy '
-    +'corrected by stored-range change, incl. vampire).</span></div>'
+    +'</div><span class="note">'+periodLabel()
+    +' · Gross includes idle/vampire energy (charged energy corrected '
+    +'by stored-range change).</span></div>'
     +tableCard([{t:'Period'},{t:'Drives',num:1},{t:'Distance',num:1},
       {t:'Driving time',num:1,hideSm:1},{t:'Net',num:1},{t:'Gross',num:1,hideSm:1},
       {t:'Charged',num:1,hideSm:1},{t:'Cost',num:1},{t:'Avg temp',num:1,hideSm:1}],rows);
@@ -2338,15 +2473,16 @@ function viewStatistics(){
 function viewTemperatures(){
   const w=periodWindow(state.period);
   const pos=carPositions().filter(p=>inWindow(p.date,w.from,w.to));
-  const out=pos.map(p=>p.outsideTempC).filter(v=>v!=null);
-  const inn=pos.map(p=>p.insideTempC).filter(v=>v!=null);
-  const charges=carCharges().filter(c=>isCompleteCharge(c)&&c.outsideTempAvgC!=null);
-  const conv=c=>state.units.temp==='F'?c*9/5+32:c;
+  const out=pos.map(p=>p.outsideTempC).filter(validTempC);
+  const inn=pos.map(p=>p.insideTempC).filter(validTempC);
+  const charges=carCharges().filter(c=>isCompleteCharge(c)&&validTempC(c.outsideTempAvgC));
+  const conv=convTempC;
   // daily ambient envelope from drives+charges+positions temps
   const byDay={};
-  pos.forEach(p=>{const k=dayKeyFmt.format(new Date(p.date));
+  pos.forEach(p=>{if(!validTempC(p.outsideTempC))return;
+    const k=dayKeyFmt.format(new Date(p.date));
     (byDay[k]=byDay[k]||[]).push(p.outsideTempC);});
-  carDrives().forEach(d=>{if(d.outsideTempAvgC==null)return;
+  carDrives().forEach(d=>{if(!validTempC(d.outsideTempAvgC))return;
     const k=dayKeyFmt.format(new Date(d.startISO));
     (byDay[k]=byDay[k]||[]).push(d.outsideTempAvgC);});
   const days=Object.keys(byDay).sort().slice(-60);
@@ -2356,15 +2492,15 @@ function viewTemperatures(){
     label:k+' low '+tempU(Math.min(...byDay[k]))}));
   return kpiGrid([
       {k:'Outside range',v:out.length?tempU(Math.min(...out))+' – '+tempU(Math.max(...out)):'—',
-       d:periodLabel()+' · positions.outside_temp'},
+       d:periodLabel()+' · daily latest readings'},
       {k:'Inside range',v:inn.length?tempU(Math.min(...inn))+' – '+tempU(Math.max(...inn)):'—',
-       d:'positions.inside_temp'},
+       d:'Daily latest readings'},
       {k:'Outside avg',v:out.length?tempU(avg(out)):'—',d:'Daily latest samples'},
       {k:'Temp while charging',v:charges.length?tempU(avg(charges.map(c=>c.outsideTempAvgC))):'—',
-       d:charges.length+' sessions · outside_temp_avg'}
+       d:charges.length+' sessions in window'}
     ])
     +sectionHead('Temperature history',periodLabel())
-    +chartCard('Outside / inside','Daily latest positions.',
+    +chartCard('Outside / inside','Daily latest readings.',
       svgLine([{points:pos.map(p=>({x:new Date(p.date).getTime(),y:conv(p.outsideTempC),
           label:shortDate(p.date)+' outside '+tempU(p.outsideTempC)})),
           color:COLORS.blue,area:true},
@@ -2382,7 +2518,7 @@ function viewTemperatures(){
            {x:Math.floor(days.length/2),label:days[Math.floor(days.length/2)].slice(5)},
            {x:days.length-1,label:days[days.length-1].slice(5)}]:[]}))
     +sectionHead('Temperature during charging','Per session')
-    +chartCard('Outside temp at charge start','charging_processes.outside_temp_avg.',
+    +chartCard('Outside temp at charge start','Average outside temperature per session.',
       svgScatter(charges.map(c=>({x:new Date(c.startISO).getTime(),
           y:conv(c.outsideTempAvgC),
           label:dayLabel(c.startISO)+' · '+c.place+' · '+tempU(c.outsideTempAvgC)})),
@@ -2402,7 +2538,7 @@ function viewTimeline(){
   DATA.states.filter(s=>String(s.carId)===String(car().id)&&
     inWindow(s.startISO,w.from,w.to)).forEach(s=>{
     events.push({t:new Date(s.startISO).getTime(),kind:'state',s});});
-  DATA.updates.filter(u=>String(u.carId)===String(car().id)&&
+  dedupedUpdates(car().id).filter(u=>
     inWindow(u.startISO,w.from,w.to)).forEach(u=>{
     events.push({t:new Date(u.startISO).getTime(),kind:'update',u});});
   events.sort((a,b)=>b.t-a.t);
@@ -2446,12 +2582,17 @@ function viewTimeline(){
 }
 
 /* ---------------- Trip ---------------- */
+function tripPresetEffective(){
+  // Default: follow the global time-range selector.
+  if(state.tripPreset) return state.tripPreset;
+  return String(state.period===0?365:state.period);
+}
 function tripWindow(){
   if(state.tripPreset==='custom'&&state.tripFrom&&state.tripTo){
     return {from:new Date(state.tripFrom+'T00:00:00').getTime(),
-            to:new Date(state.tripTo+'T23:59:59').getTime()};
+            to:Math.min(new Date(state.tripTo+'T23:59:59').getTime(),nowRef().getTime())};
   }
-  const days=Number(state.tripPreset)||30;
+  const days=Number(tripPresetEffective())||30;
   return periodWindow(days);
 }
 function viewTrip(){
@@ -2481,12 +2622,12 @@ function viewTrip(){
     +'<td><span class="strong">'+esc(c.place)+'</span> '+chargeBadge(c)+'</td>'
     +'<td class="num">+'+fmt1(c.energyAddedKwh)+' kWh</td>'
     +'<td class="num hide-sm">'+duration(c.durationMin)+'</td>'
-    +'<td class="num">'+(c.cost==null?'—':money(c.cost))+'</td>'
+    +'<td class="num">'+costText(c)+'</td>'
     +'<td class="num hide-sm">'+dayLabel(c.startISO)+'</td></tr>');
   return '<div class="searchrow"><div class="segmented small" role="group" aria-label="Trip range">'
     +[['7','7 days'],['30','30 days'],['90','90 days'],['365','1 year'],['custom','Custom']]
       .map(p=>'<button data-trip-preset="'+p[0]+'" aria-pressed="'
-        +(state.tripPreset===p[0])+'">'+p[1]+'</button>').join('')
+        +(tripPresetEffective()===p[0])+'">'+p[1]+'</button>').join('')
     +'</div>'
     +(state.tripPreset==='custom'
       ?'<label class="field">From<input type="date" id="tripFrom" value="'+esc(state.tripFrom)+'"></label>'
@@ -2513,8 +2654,9 @@ function viewTrip(){
       {k:'Time parked',v:duration(parkedMin),d:fmt1(parkedMin/totalMin*100)+'% of range'},
       {k:'DC / AC energy',v:fmtInt(cs.byKind.dc.kwh)+' <small>/ '
          +fmtInt(cs.byKind.home.kwh+cs.byKind.ac.kwh)+' kWh</small>',
-       d:'DC cost '+(cs.byKind.dc.cost==null?'—':money(cs.byKind.dc.cost))
-         +' · AC cost '+money((cs.byKind.home.cost||0)+(cs.byKind.ac.cost||0))}
+         d:'DC cost '+(cs.byKind.dc.cost==null?'—':money(cs.byKind.dc.cost))
+         +' · AC cost '+((cs.byKind.home.cost==null&&cs.byKind.ac.cost==null)?'—'
+           :money((cs.byKind.home.cost||0)+(cs.byKind.ac.cost||0)))}
     ])
     +sectionHead('Trip route','Drive endpoints in range, in order')
     +chartCard('Route map','Start and end coordinates from drives.',
@@ -2531,8 +2673,9 @@ function viewTrip(){
           color:COLORS.blue,width:2}],
         {yFmt:v=>fmtInt(v),label:'trip battery and range'}),
       '<span style="color:var(--teal)">■</span> SoC % &nbsp;<span style="color:var(--blue)">■</span> range '+lenUnit())
-    +chartCard('Elevation','positions.elevation (daily latest).',
-      svgLine([{points:pos.map(p=>({x:new Date(p.date).getTime(),
+    +chartCard('Elevation','Daily latest recorded elevation.',
+      svgLine([{points:pos.filter(p=>p.elevationM!=null&&p.elevationM!==0)
+          .map(p=>({x:new Date(p.date).getTime(),
           y:lenUnit()==='mi'?p.elevationM*3.28084:p.elevationM,
           label:shortDate(p.date)+': '+elevU(p.elevationM)})),
           color:COLORS.violet,area:true}],
@@ -2551,10 +2694,12 @@ function viewTrip(){
 
 /* ---------------- Updates ---------------- */
 function viewUpdates(){
-  const list=DATA.updates.filter(u=>String(u.carId)===String(car().id));
+  const list=dedupedUpdates(car().id);
   const gaps=[];
-  for(let i=0;i<list.length-1;i++)
-    gaps.push((new Date(list[i].startISO)-new Date(list[i+1].startISO))/86400000);
+  for(let i=0;i<list.length-1;i++){
+    const g=(new Date(list[i].startISO)-new Date(list[i+1].startISO))/86400000;
+    if(g>0) gaps.push(g);
+  }
   const rows=list.map((u,i)=>{
     const dur=u.endISO?(new Date(u.endISO)-new Date(u.startISO))/60000:null;
     const sincePrev=i<list.length-1?
@@ -2569,20 +2714,20 @@ function viewUpdates(){
   return kpiGrid([
       {k:'Current firmware',v:'<span class="mono" style="font-size:21px">'
         +esc(car().firmware||(list[0]&&list[0].version)||'—')+'</span>',
-       d:'Latest updates row for this car'},
+       d:'Latest recorded firmware for this car'},
       {k:'Updates recorded',v:fmtInt(list.length),d:'All history'},
       {k:'Avg cadence',v:gaps.length?fmtInt(avg(gaps))+' <small>days</small>':'—',
        d:'Between firmware installs'},
       {k:'Avg install time',v:list.some(u=>u.endISO)?duration(avg(list.filter(u=>u.endISO)
           .map(u=>(new Date(u.endISO)-new Date(u.startISO))/60000))):'—',
-       d:'updates.start_date → end_date'}
+       d:'Install start to finish'}
     ])
     +sectionHead('Firmware versions','Newest first')
     +tableCard([{t:'Version'},{t:'Installed'},{t:'Install duration',num:1},
       {t:'Cadence',num:1,hideSm:1}],rows)
     +'<p class="note" style="margin-top:14px">Download/install progress percentages '
-    +'are live-API only and are not stored in Postgres; a row with no '
-    +'<span class="mono">end_date</span> means an install was in progress when last seen.</p>';
+    +'are not recorded in the database; “installing” means an install was '
+    +'in progress when last seen. Duplicate install records are merged.</p>';
 }
 
 /* ---------------- Vampire Drain ---------------- */
@@ -2608,7 +2753,7 @@ function viewVampireDrain(){
           +' <small>'+lenUnit()+'/day</small>':'—',
        d:'Per idle period, normalized'},
       {k:'Energy lost',v:fmt1(sum(inRange,p=>p.energyKwh))+' <small>kWh</small>',
-       d:'Range loss × cars.efficiency'}
+       d:'Range loss × rated efficiency factor'}
     ])
     +sectionHead('Drain over time',periodLabel())
     +chartCard('Ideal-range loss while parked','Per '+(state.period>120?'week':'day')+'.',
@@ -2649,7 +2794,8 @@ function viewVisited(){
       {k:'Lifetime mileage',v:dist(sum(drives,d=>d.distanceKm))+' <small>'+lenUnit()+'</small>',
        d:drives.length+' drives logged'},
       {k:'Places visited',v:fmtInt(placeList.length),
-       d:Object.keys(byCity).length+' cities · '+Object.keys(byCountry).length+' countries'},
+       d:plural(Object.keys(byCity).length,'city','cities')+' · '
+        +plural(Object.keys(byCountry).length,'country','countries')},
       {k:'Charging cost lifetime',v:cs.totalCost==null?'—':money0(cs.totalCost),
        d:fmtInt(cs.totalKwh)+' kWh added · '+cs.complete.length+' sessions'},
       {k:'Energy used driving',v:fmtInt(energyUsed)+' <small>kWh</small>',
@@ -2712,7 +2858,7 @@ const VIEWS=[
   {id:'overview',label:'Overview',group:'Main',fn:viewOverview,
    sub:'Battery, consumption, charging, temperatures and states at a glance.'},
   {id:'charge-level',label:'Charge Level',group:'Main',fn:viewChargeLevel,icon:'chargelevel',
-   sub:'State of charge and usable SoC over time, from positions.'},
+   sub:'State of charge and usable SoC over time.'},
   {id:'timeline',label:'Timeline',group:'Main',fn:viewTimeline,
    sub:'Drives, charging, state changes and updates in one chronological feed.'},
   {id:'trip',label:'Trip',group:'Main',fn:viewTrip,
@@ -2892,7 +3038,7 @@ function unitsFromSettings(){
 $('#themeBtn').addEventListener('click',()=>{
   state.theme=state.theme==='system'?'light':state.theme==='light'?'dark':'system';try{localStorage.setItem('tm-theme',state.theme)}catch(e){}
   applyTheme(); renderSelectors();
-  toast('Theme: '+state.theme+' (settings.theme_mode default)');
+  toast('Theme: '+state.theme);
 });
 $('#unitsBtn').addEventListener('click',()=>{
   const us=state.units.length==='mi';
@@ -2940,11 +3086,17 @@ async function tryLive(){
   const data=await fetchJson('api/bootstrap',30000);
   if(!data||data.source!=='postgres'||!Array.isArray(data.cars)||!data.cars.length)
     return false;
+  const wasLive=SOURCE==='postgres';
   DATA=data; SOURCE='postgres';
-  state.units=unitsFromSettings();
-  state.theme=['light','dark','system'].includes(settings().themeMode)
-    ?settings().themeMode:'system';
-  applyTheme();
+  if(!wasLive){
+    state.units=unitsFromSettings();
+    let savedTheme=null;
+    try{savedTheme=localStorage.getItem('tm-theme');}catch(e){}
+    state.theme=['light','dark','system'].includes(savedTheme)?savedTheme
+      :['light','dark','system'].includes(settings().themeMode)
+        ?settings().themeMode:'system';
+    applyTheme();
+  }
   const first=DATA.cars.slice().sort((a,b)=>
     (a.displayPriority==null?99:a.displayPriority)-
     (b.displayPriority==null?99:b.displayPriority))[0];
@@ -3017,6 +3169,13 @@ state.carId=DATA.cars.slice().sort((a,b)=>
 renderAll();
 updateSourceUI();
 tryLive().then(ok=>{ if(ok){ updateSourceUI(); renderAll(); maybeFetchDetails(); } });
+// Keep the "Updated" time honest: refetch bootstrap every 5 minutes
+// while the tab is visible (server caches it for 60s).
+setInterval(async()=>{
+  if(SOURCE!=='postgres'||document.visibilityState!=='visible') return;
+  const ok=await tryLive();
+  if(ok){ updateSourceUI(); renderAll(); maybeFetchDetails(); }
+},5*60*1000);
 </script>
 </body>
 </html>
