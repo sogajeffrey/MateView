@@ -1021,7 +1021,7 @@ function auxWithOverrides(){
     (lenUnit()==='mi'?Number(state.customMaxRange)*MI_KM:Number(state.customMaxRange))
     :a.customMaxRangeKm;
   if(customRangeKm) a.maxRangeNewKm=customRangeKm;
-  a.usableNewKwh=customKwh||(a.maxRangeNewKm&&eff?a.maxRangeNewKm*eff:null);
+  a.usableNewKwh=customKwh||a.factoryKwh||(a.maxRangeNewKm&&eff?a.maxRangeNewKm*eff:null);
   a.currentCapacityKwh=(a.currentRangeKm&&eff)?a.currentRangeKm*eff:a.currentCapacityKwh;
   a.degradationPct=(a.usableNewKwh&&a.currentCapacityKwh)?
     100-(a.currentCapacityKwh*100/a.usableNewKwh):null;
@@ -1897,10 +1897,15 @@ function viewBatteryHealth(){
       .map(x=>'<div><span class="k">'+x[0]+'</span><span class="v">'+x[1]+'</span></div>').join('')
     +'</div></div>'+healthBar
     +'<p class="note" style="margin:14px 0 0">How this is estimated: '
-    +'the best projected 100% rated range seen early in the charge history is '
-    +'treated as the original range, and recent charges give the current '
-    +'projected range. Capacity is range × the rated efficiency factor, and '
-    +'degradation is the percentage lost between the two. '
+    +(a.factoryKwh&&!state.customKwhNew
+      ?'original usable capacity is the factory figure for this trim ('
+        +fmt1(a.factoryKwh)+' kWh; Tesla does not publish usable capacity, '
+        +'so this is the BMS/database estimate). '
+      :'the best projected 100% rated range in the charge history is '
+        +'treated as the original range. ')
+    +'Recent charges (last 90 days, ending ≥50%) give the current projected '
+    +'range; current capacity is that range × the rated efficiency factor, '
+    +'and degradation is the percentage lost versus new. '
     +'It is an estimate — temperature and calibration move it.</p></div>'
     +sectionHead('Capacity by mileage','Projected usable kWh from charges ending ≥50%')
     +chartCard('Capacity vs odometer','Each point is one charging session.',

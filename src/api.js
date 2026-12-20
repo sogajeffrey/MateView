@@ -13,7 +13,26 @@ const CUSTOM_MAX_RANGE = envNum("CUSTOM_MAX_RANGE");
 // UsableNew = MaxRangeNew x RatedEfficiency (or custom kWh),
 // CurrentCapacity = CurrentRange x RatedEfficiency,
 // degradation = 100 - (CurrentCapacity x 100 / UsableNew).
-async function batteryAux(query, carId, efficiency) {
+// Factory usable capacity (kWh) by model/trim, from BMS readings and
+// EV databases (Tesla does not publish usable). Used as the "when new"
+// baseline; CUSTOM_KWH_NEW overrides, history estimate is fallback.
+function factoryUsableKwh(car) {
+  const trim = String(car?.trim_badging || car?.marketing_name || "");
+  const model = String(car?.model || "").toUpperCase();
+  const num3 = trim.match(/\b(40|60|70|75|85|90|100)d?\b/i);
+  if (model === "S" || model === "X") {
+    const pack = num3 ? Number(num3[1]) : null;
+    const table = { 40: 40, 60: 62.4, 70: 68.8, 75: 72.6, 85: 77.5, 90: 81.8, 100: 95 };
+    if (pack && table[pack]) return table[pack];
+    if (/plaid|long range/i.test(trim)) return 95;
+  }
+  if (model === "3" || model === "Y") {
+    if (/standard|sr\b|rwd/i.test(trim)) return car?.lfp_battery ? 60.5 : 57.5;
+    if (/long range|performance|74d|p74d/i.test(trim)) return 78.8;
+  }
+  return null;
+}
+async function batteryAux(query, carId, efficiency, car) {
   const q = await query(`
     WITH projected AS (
       SELECT end_date,
@@ -40,7 +59,8 @@ async function batteryAux(query, carId, efficiency) {
   const r = q.rows[0] || {};
   const maxRangeNewKm = CUSTOM_MAX_RANGE || num(r.max_range_new);
   const currentRangeKm = num(r.current_range);
-  const usableNewKwh = CUSTOM_KWH_NEW ||
+  const factoryKwh = factoryUsableKwh(car);
+  const usableNewKwh = CUSTOM_KWH_NEW || factoryKwh ||
     (maxRangeNewKm && efficiency ? maxRangeNewKm * efficiency : null);
   const currentCapacityKwh =
     (currentRangeKm && efficiency) ? currentRangeKm * efficiency : null;
@@ -50,6 +70,7 @@ async function batteryAux(query, carId, efficiency) {
     maxRangeNewKm, currentRangeKm, usableNewKwh, currentCapacityKwh,
     degradationPct, ratedEfficiencyKwhKm: efficiency,
     customKwhNew: CUSTOM_KWH_NEW, customMaxRangeKm: CUSTOM_MAX_RANGE,
+    factoryKwh, usableNewSource: CUSTOM_KWH_NEW ? 'custom' : factoryKwh ? 'factory' : 'history',
     samples: num(r.samples)
   };
 }
@@ -306,7 +327,7 @@ export async function liveBootstrap(query, req={}) {
     for (const r of carsQ.rows) {
       const efficiency = num(r.efficiency);
       const [aux, cons90] = await Promise.all([
-        batteryAux(query, r.id, efficiency),
+        batteryAux(query, r.id, efficiency, r),
         consumption(query, r.id, 90)
       ]);
       cars.push({
