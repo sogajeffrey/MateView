@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { handleRequest } from "./src/index.js";
 import { authEnabled, basicAuthOk, WWW_AUTHENTICATE } from "./src/auth.js";
 
@@ -43,6 +44,35 @@ self.addEventListener('fetch',e=>{const u=new URL(e.request.url);
     const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy));}return r;})
     .catch(()=>caches.match(e.request)))});`;
 
+// gzip for JSON/text responses >=1KB when the client accepts it.
+// Bootstrap is ~1.6MB of JSON and repeats byte-identical while the
+// SWR cache in src/index.js holds, so keep its gzipped buffer and
+// reuse it instead of re-compressing every request.
+const COMPRESSIBLE = /^(application\/json|application\/manifest\+json|text\/|application\/javascript|image\/svg\+xml)/;
+const acceptsGzip = req => /(?:^|,)\s*gzip\s*(?:;q=(?!0(?:\.0+)?(?:\s|,|$))[^,]*)?(?:\s|,|$)/i
+  .test(req.headers["accept-encoding"] || "");
+let bootstrapGz = null; // { raw: Buffer, gz: Buffer }
+const indexHtmlBuf = Buffer.from(indexHtml);
+const indexHtmlGz = gzipSync(indexHtmlBuf);
+function send(req, res, status, headers, body, preGz = null) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const type = headers["content-type"] || "";
+  if (buf.length >= 1024 && COMPRESSIBLE.test(type) && acceptsGzip(req)) {
+    let gz = preGz;
+    if (!gz && /^\/api\/bootstrap(?:\?|$)/.test(req.url || "")) {
+      if (bootstrapGz?.raw.equals(buf)) gz = bootstrapGz.gz;
+      else { gz = gzipSync(buf); bootstrapGz = { raw: buf, gz }; }
+    }
+    gz ??= gzipSync(buf);
+    res.writeHead(status, { ...headers, "content-encoding": "gzip",
+      "content-length": gz.length, vary: "Accept-Encoding" });
+    return res.end(gz);
+  }
+  res.writeHead(status, { ...headers, "content-length": buf.length,
+    ...(COMPRESSIBLE.test(type) ? { vary: "Accept-Encoding" } : {}) });
+  return res.end(buf);
+}
+
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
@@ -52,28 +82,27 @@ createServer(async (req, res) => {
 
     if (url.pathname.startsWith("/api/")) {
       const response = await handleRequest(webReq, env, {});
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      return res.end(Buffer.from(await response.arrayBuffer()));
+      const headers = Object.fromEntries(response.headers);
+      delete headers["content-length"];
+      delete headers["content-encoding"];
+      return send(req, res, response.status, headers,
+        Buffer.from(await response.arrayBuffer()));
     }
     if (!basicAuthOk(webReq, env)) {
       res.writeHead(401, { "www-authenticate": WWW_AUTHENTICATE,
         "content-type": "text/plain" });
       return res.end("Authentication required");
     }
-    if (url.pathname === "/manifest.webmanifest") {
-      res.writeHead(200, { "content-type": "application/manifest+json" });
-      return res.end(JSON.stringify(MANIFEST));
-    }
-    if (url.pathname === "/icon.svg") {
-      res.writeHead(200, { "content-type": "image/svg+xml" });
-      return res.end(ICON);
-    }
-    if (url.pathname === "/sw.js") {
-      res.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
-      return res.end(SW);
-    }
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" });
-    res.end(indexHtml);
+    if (url.pathname === "/manifest.webmanifest")
+      return send(req, res, 200, { "content-type": "application/manifest+json" },
+        JSON.stringify(MANIFEST));
+    if (url.pathname === "/icon.svg")
+      return send(req, res, 200, { "content-type": "image/svg+xml" }, ICON);
+    if (url.pathname === "/sw.js")
+      return send(req, res, 200, { "content-type": "application/javascript",
+        "cache-control": "no-cache" }, SW);
+    return send(req, res, 200, { "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-cache" }, indexHtmlBuf, indexHtmlGz);
   } catch (e) {
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: String(e?.message || e) }));

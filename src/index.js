@@ -36,6 +36,25 @@ async function withDb(env, fn) {
 }
 let bootstrapCache = null;
 let bootstrapInflight = null;
+// Detail endpoints (drive positions, charge curves, positions): the
+// underlying rows are immutable once a drive/charge ends, and repeat
+// views are common. In-memory TTL cache, LRU-capped.
+const DETAIL_TTL_MS = 300_000;
+const DETAIL_CACHE_MAX = 200;
+const detailCache = new Map(); // key -> { at, body }
+function detailCacheGet(key) {
+  const hit = detailCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= DETAIL_TTL_MS) { detailCache.delete(key); return null; }
+  detailCache.delete(key); detailCache.set(key, hit); // LRU touch
+  return hit.body;
+}
+function detailCacheSet(key, body) {
+  detailCache.delete(key);
+  detailCache.set(key, { at: Date.now(), body });
+  while (detailCache.size > DETAIL_CACHE_MAX)
+    detailCache.delete(detailCache.keys().next().value);
+}
 export async function handleRequest(req, env={}, deps={}) {
   const url = new URL(req.url);
   if (!url.pathname.startsWith("/api/")) {
@@ -55,12 +74,21 @@ export async function handleRequest(req, env={}, deps={}) {
   if (view === "bootstrap" || detail || view === "charging-curve" || view === "positions") {
     const carId = intParam(url.searchParams.get("car_id") ?? url.searchParams.get("car"), 1, 1, 100000);
     const daysP = intParam(url.searchParams.get("days"), 14, 1, 365);
+    // Auth already enforced above; cache lookup only after it.
+    const detailKey = view === "bootstrap" ? null
+      : `${useMockApi ? "mock" : "live"}:${url.pathname}${url.search}`;
+    if (detailKey) {
+      const cached = detailCacheGet(detailKey);
+      if (cached) return json(cached, 200);
+    }
     try {
       if (useMockApi) {
-        if (view === "bootstrap") return json(mockBootstrap());
-        if (view === "charging-curve") return json(mockChargingCurve());
-        if (view === "positions") return json(mockPositions(daysP));
-        return json(detail[1] === "drives" ? mockDrivePositions() : mockChargeCurve());
+        const body = view === "bootstrap" ? mockBootstrap()
+          : view === "charging-curve" ? mockChargingCurve()
+          : view === "positions" ? mockPositions(daysP)
+          : detail[1] === "drives" ? mockDrivePositions() : mockChargeCurve();
+        if (detailKey) detailCacheSet(detailKey, body);
+        return json(body);
       }
       const run = deps.liveApi || (fn => withDb(env, fn));
       let result;
@@ -87,6 +115,7 @@ export async function handleRequest(req, env={}, deps={}) {
       else if (view === "positions") result = await run(q => livePositions(q, { carId, days: daysP }));
       else if (detail[1] === "drives") result = await run(q => liveDrivePositions(q, { id: Number(detail[2]) }));
       else result = await run(q => liveChargeCurve(q, { id: Number(detail[2]) }));
+      if (detailKey && result.status === 200) detailCacheSet(detailKey, result.body);
       return json(result.body, result.status);
     } catch (e) {
       return json({ error: String(e?.message || e).slice(0, 300) }, 500);
