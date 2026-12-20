@@ -5,9 +5,8 @@ services:
     environment:
       # Same Docker network as TeslaMate Postgres; use its service name as host.
       DATABASE_URL: postgres://teslamate_ro:CHANGE_ME@database:5432/teslamate
-      ALLOWED_EMAILS: you@example.com
       # Optional built-in HTTP Basic Auth (recommended if not behind
-      # Cloudflare Access). Both must be set to enable.
+      # your reverse proxy. Both must be set to enable.
       # DASHBOARD_USER: jeff
       # DASHBOARD_PASSWORD: change-me-strong-password
     ports:

@@ -8,15 +8,14 @@ const dbUrl = process.env.DATABASE_URL ||
   (process.env.PGHOST ? `postgres://${encodeURIComponent(process.env.PGUSER||"teslamate_ro")}:${encodeURIComponent(process.env.PGPASSWORD||"")}@${process.env.PGHOST}:${process.env.PGPORT||5432}/${process.env.PGDATABASE||"teslamate"}` : "");
 const env = {
   MOCK_MODE: process.env.MOCK_MODE || (dbUrl ? "0" : "1"),
-  ALLOWED_EMAILS: process.env.ALLOWED_EMAILS || "",
   CACHE_TTL_SECONDS: process.env.CACHE_TTL_SECONDS || "0",
-  HYPERDRIVE: dbUrl ? { connectionString: dbUrl } : undefined,
+  DATABASE_URL: dbUrl || undefined,
   DASHBOARD_USER: process.env.DASHBOARD_USER || "",
   DASHBOARD_PASSWORD: process.env.DASHBOARD_PASSWORD || "",
 };
 if (!authEnabled(env))
   console.warn("WARNING: Basic Auth disabled (set DASHBOARD_USER + " +
-    "DASHBOARD_PASSWORD). Put Cloudflare Access in front of this dashboard.");
+    "DASHBOARD_PASSWORD). Put it behind your reverse proxy / VPN before exposing it.");
 
 // Flip the API marker: this server always exposes /api/* (mock bootstrap
 // is labelled source:"mock", so the UI falls back to its built-in mock).

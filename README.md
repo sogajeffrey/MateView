@@ -2,7 +2,7 @@
 
 Read-only, mobile-friendly TeslaMate dashboard. Runs as a Docker container
 next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
-and is exposed externally only through Cloudflare Tunnel + Access.
+Expose it externally only behind your own reverse proxy / VPN with authentication.
 Nothing here writes to the database.
 
 **Live demo (mock data, no database):**
@@ -25,7 +25,7 @@ dashboards were designed for a desktop monitor, not a phone. In practice:
   don't always follow your TeslaMate settings.
 - **Read-only by design.** This dashboard connects with a SELECT-only
   Postgres user and has no write path at all, so exposing it (behind
-  Cloudflare Access) can't endanger the TeslaMate database or the cars'
+  your reverse proxy) can't endanger the TeslaMate database or the cars'
   history. Grafana, by contrast, is an admin surface.
 - **One small container.** No Grafana provisioning, no dashboard JSON to
   maintain across TeslaMate upgrades — the queries live in this repo and
@@ -44,18 +44,15 @@ deep-dive analysis; this is the everyday front door.
   <img src="docs/dashboard-mobile-v2.svg" alt="TeslaMate dashboard on mobile (mock data)" width="320">
 </p>
 
-> Status (Dec 19, 2026): local Docker is the chosen path — homelab Postgres
-> has no TLS, which Cloudflare Hyperdrive requires. The Worker/Hyperdrive
-> variant is kept in this repo as an alternative (see bottom). Live mode
-> verified Dec 19, 2026 against a production 2-car TeslaMate 4.5.0 DB
-> (bootstrap ~14s cold, then served from a stale-while-revalidate cache);
-> mock mode is clearly
-> labelled and never presented as live.
+> Status (Dec 19, 2026): live mode verified against a production 2-car
+> TeslaMate 4.5.0 DB (bootstrap ~14s cold, then served from a
+> stale-while-revalidate cache); mock mode is clearly labelled and never
+> presented as live.
 
 ## Architecture
 
 ```
-Phone/browser ──HTTPS──> Cloudflare Access ──> Cloudflare Tunnel (outbound)
+Phone/browser ──HTTPS──> your reverse proxy / VPN (authenticated)
                                                   ▼
                                                mateview container (:8080)
                                                   │  static frontend (public/)
@@ -78,15 +75,12 @@ Image is built by GitHub Actions and published to GHCR:
    so it shares the Docker network with Postgres. Set:
    - `DATABASE_URL=postgres://teslamate_ro:<password>@database:5432/teslamate`
      (host = your Postgres service/container name)
-   - `ALLOWED_EMAILS=you@example.com` (second gate behind Access)
 3. **Verify**: `curl http://<host>:8080/api/health` → `mock:false`.
    Open the UI, check the live badge, compare one drive and one charge
    against Grafana, confirm both cars appear.
-4. **Expose**: Cloudflare Tunnel public hostname (e.g.
-   `tesla.example.com`) → `http://mateview:8080`, plus a
-   Cloudflare Access application on that hostname, policy = your email only.
-   ⚠️ Location history is sensitive — never port-forward 8080 and never
-   publish the hostname without Access.
+4. **Expose** (optional): put it behind your reverse proxy / VPN with
+   authentication. ⚠️ Location history is sensitive — never port-forward
+   8080 to the internet without auth in front.
 
 Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
 `MOCK_MODE=1` to instantly stop DB queries.
@@ -100,7 +94,6 @@ Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
 | `PORT` | `8080` | HTTP listen port |
 | `MOCK_MODE` | `1` if no DB configured, else `0` | Force labelled mock data |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | unset (auth off) | HTTP Basic Auth for frontend + API (health stays public) |
-| `ALLOWED_EMAILS` | empty (allow all) | Comma list checked against the Cloudflare Access email header |
 | `CACHE_TTL_SECONDS` | `0` local / `60` Worker | API cache hint |
 
 ## What's here
@@ -165,18 +158,9 @@ Optional built-in HTTP Basic Auth: set both `DASHBOARD_USER` and
 `DASHBOARD_PASSWORD` and the frontend + `/api/*` require credentials
 (constant-time compare). `/api/health` stays public for the Docker
 healthcheck. If unset, auth is disabled and the server logs a warning —
-in that case put Cloudflare Access in front (recommended either way;
+in that case keep it on your LAN/VPN or behind an authenticated proxy
+(recommended either way;
 Basic Auth over plain HTTP on a LAN is only as safe as the network).
-
-## Alternative: Cloudflare Workers + Hyperdrive
-
-Kept for reference (`wrangler.toml`, `npx wrangler dev/deploy`). Requires
-TLS on Postgres: Hyperdrive refuses plaintext (`sslmode=disable` is not
-supported). To use it: enable Postgres TLS with a cert whose SAN matches
-the tunnel hostname, upload the CA to Cloudflare, create the Hyperdrive
-config with `verify-full`, bind it in `wrangler.toml`, put Access in front
-of the Worker hostname, then deploy. Health check:
-`curl https://YOUR-HOST/api/health` → `hyperdrive:true, mock:false`.
 
 ## License
 

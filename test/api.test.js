@@ -34,7 +34,7 @@ test("detail 404/405 and bad id", async () => {
   assert.equal((await handleRequest(new Request("https://x/api/bootstrap", { method: "POST" }), {})).status, 405);
 });
 test("live bootstrap via injected query returns postgres source", async () => {
-  const env = { HYPERDRIVE: { connectionString: "postgres://x" } };
+  const env = { DATABASE_URL: "postgres://x" };
   const deps = { liveApi: fn => fn(async text => {
     if (/FROM cars c/.test(text)) return { rows: [{ id: 1, name: "Model S", model: "S", efficiency: "0.16", display_priority: 1 }] };
     if (/unit_of_length, unit_of_temperature/.test(text)) return { rows: [{ unit_of_length: "mi" }] };

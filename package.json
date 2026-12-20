@@ -2,18 +2,14 @@
   "dependencies": {
     "postgres": "^3.4.5"
   },
-  "devDependencies": {
-    "wrangler": "^4.0.0"
-  },
+  "devDependencies": {},
   "name": "mateview",
   "private": true,
   "scripts": {
     "check": "node --check server.js && node --check src/index.js && node --check src/api.js && node --check src/auth.js && node --check src/queries.js && node --check src/mock.js",
-    "deploy": "wrangler deploy",
-    "dev": "wrangler dev",
     "test": "node --test test/*.test.js",
     "start": "node server.js"
   },
   "type": "module",
-  "version": "1.0.0"
+  "version": "0.1.0"
 }

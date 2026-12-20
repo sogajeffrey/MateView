@@ -5,5 +5,4 @@ test
 docs
 sql
 .dev.vars
-wrangler.toml
 README.md

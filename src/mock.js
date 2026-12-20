@@ -1,4 +1,4 @@
-// Deterministic mock data — used when MOCK_MODE=1 or no HYPERDRIVE binding.
+// Deterministic mock data — used when MOCK_MODE=1 or no DATABASE_URL.
 // Clearly labelled in API responses (source:"mock") so it is never mistaken for live data.
 export const mockCars = [
   { id: 1, name: "Model S", model: "S", display_priority: 1 },
@@ -21,6 +21,6 @@ export function mockPayload(view, carId = 1, days = 30) {
   if (view === "charges") return { ...common, rows: Array.from({length:8},(_,i)=>({id:i+1,start_date:new Date(Date.now()-i*3*864e5).toISOString(),charge_energy_added:+(22+i).toFixed(1),cost:+(3.1+i*.4).toFixed(2),location:"Home",dc:i%4===0})) };
   if (view === "battery") return { ...common, max_range_km: 475, degradation_pct: 6.4, series: series(days, 476, 3) };
   return { ...common, series: series(days, 100, 20), rows: [],
-    note: "Mock fallback — connect Hyperdrive for live TeslaMate data." };
+    note: "Mock fallback — set DATABASE_URL for live TeslaMate data." };
 }
 export const VIEWS = ["overview","charge-level","charges","charge-details","charging-stats","battery-health","projected-range","drive-stats","drives","drive-details","efficiency","locations","mileage","states","statistics","temperatures","timeline","trip","updates","vampire-drain","visited"];
