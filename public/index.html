@@ -175,6 +175,10 @@ h1{font-size:clamp(27px,6vw,38px);line-height:1.08;letter-spacing:-.02em;margin:
   padding:10px 12px;font-size:14.5px;min-height:44px;font-weight:700}
 .formrow{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 .searchrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.pager{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:12px 0}
+.pager .pagerinfo{color:var(--muted);font-size:13.5px;font-weight:600}
+.pager .pagerbtns{display:flex;gap:8px}
+.pager button[disabled]{opacity:.45;pointer-events:none}
 .search{flex:1;min-width:200px;display:flex;align-items:center;gap:9px;background:var(--surface);
   border:1px solid var(--line);border-radius:14px;padding:0 14px;min-height:46px}
 .search svg{width:17px;height:17px;color:var(--faint);flex:none}
@@ -819,7 +823,7 @@ function loadRange(){ try{ const r=JSON.parse(localStorage.getItem('tm-range')||
     if(r&&['days','all','year','custom'].includes(r.mode)) return r; }catch(e){}
   return {mode:'days',days:90}; }
 const state={carId:null,period:90,range:loadRange(),view:'overview',theme:(function(){try{return localStorage.getItem('tm-theme')||'system'}catch(e){return 'system'}})(),
-  units:null,driveQuery:'',chargeFilter:'all',statGroup:'month',
+  units:null,driveQuery:'',chargeFilter:'all',statGroup:'month',drivePage:0,chargePage:0,
   driveId:null,chargeId:null,tripPreset:null,tripFrom:'',tripTo:'',
   customKwhNew:'',customMaxRange:'',
   drivePoints:null,chargePoints:null,dcCurve:null,intraday:null};
@@ -1001,7 +1005,30 @@ function syncPeriod(){ const r=state.range;
     :Math.round(rangeSpanDays()); }
 function setRange(r){ state.range=r; syncPeriod();
   try{localStorage.setItem('tm-range',JSON.stringify(r));}catch(e){}
+  state.drivePage=0; state.chargePage=0;
   state.intraday=null; renderAll(); maybeFetchDetails(); }
+const PAGE_SIZE=50;
+function paginate(list,key){
+  const pages=Math.max(1,Math.ceil(list.length/PAGE_SIZE));
+  const page=Math.min(Math.max(0,state[key]||0),pages-1);
+  state[key]=page;
+  return {items:list.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE),
+    page,pages,total:list.length,
+    from:list.length?page*PAGE_SIZE+1:0,
+    to:Math.min(list.length,(page+1)*PAGE_SIZE)};
+}
+function pagerHtml(kind,pg){
+  if(pg.total<=PAGE_SIZE) return '';
+  return '<div class="pager"><span class="pagerinfo">Showing '
+    +fmtInt(pg.from)+'–'+fmtInt(pg.to)+' of '+fmtInt(pg.total)
+    +' · Page '+(pg.page+1)+' of '+pg.pages+'</span>'
+    +'<span class="pagerbtns">'
+    +'<button class="smallbtn" data-page-kind="'+kind+'" data-page-dir="-1"'
+    +(pg.page<=0?' disabled':'')+'>← Prev</button>'
+    +'<button class="smallbtn" data-page-kind="'+kind+'" data-page-dir="1"'
+    +(pg.page>=pg.pages-1?' disabled':'')+'>Next →</button>'
+    +'</span></div>';
+}
 function dataYears(){ const ys=new Set();
   [...DATA.drives,...DATA.charges].forEach(x=>{
     const y=new Date(x.startISO).getFullYear(); if(isFinite(y)) ys.add(y); });
@@ -2008,7 +2035,8 @@ function viewCharges(){
   let list=complete;
   if(state.chargeFilter!=='all')
     list=complete.filter(c=>chargeKind(c)===state.chargeFilter);
-  const rows=list.slice(0,80).map(c=>'<tr class="clickable" data-charge-detail="'+c.id+'">'
+  const pg=paginate(list,'chargePage');
+  const rows=pg.items.map(c=>'<tr class="clickable" data-charge-detail="'+c.id+'">'
     +'<td><span class="strong">'+esc(c.place)+'</span><br>'+chargeBadge(c)
     +(chargerLabel(c)?' <span class="badge grey">'+esc(chargerLabel(c))+'</span>':'')+'</td>'
     +'<td>'+dayLabel(c.startISO)+'</td>'
@@ -2036,10 +2064,12 @@ function viewCharges(){
       {k:'Avg session',v:cs.complete.length?fmt1(cs.totalKwh/cs.complete.length)+' <small>kWh</small>':'—',
        d:cs.complete.length?duration(avg(cs.complete.map(c=>c.durationMin)))+' average duration':''}
     ])
-    +sectionHead('Charging sessions',list.length+' shown · tap a row for Charge Details')
+    +sectionHead('Charging sessions',list.length+' total · tap a row for Charge Details')
+    +pagerHtml('charge',pg)
     +tableCard([{t:'Location'},{t:'Started'},{t:'Added',num:1},
       {t:'Used',num:1,hideSm:1},{t:'SoC',num:1},{t:'Duration',num:1,hideSm:1},
       {t:'Peak',num:1,hideSm:1},{t:'Cost',num:1}],rows)
+    +pagerHtml('charge',pg)
     +(incomplete.length?sectionHead('Incomplete sessions','Missing end time or energy — excluded from totals')
       +tableCard([{t:'Location'},{t:'Started'},{t:'SoC',num:1},{t:'Status'}],incRows):'');
 }
@@ -2394,7 +2424,8 @@ function viewDrives(){
   let list=complete;
   if(q) list=complete.filter(d=>(d.startPlace+' '+d.endPlace+' '+
     (d.startCity||'')+' '+(d.endCity||'')).toLowerCase().includes(q));
-  const rows=list.slice(0,80).map(d=>{
+  const pg=paginate(list,'drivePage');
+  const rows=pg.items.map(d=>{
     const energy=driveEnergyKwh(d);
     return '<tr class="clickable" data-drive-detail="'+d.id+'">'
       +'<td><span class="strong">'+esc(d.startPlace)+' → '+esc(d.endPlace)+'</span>'
@@ -2419,13 +2450,15 @@ function viewDrives(){
       {k:'Avg drive',v:complete.length?dist(cons.distKm/complete.length,1)+' <small>'+lenUnit()+'</small>':'—',
        d:complete.length?duration(avg(complete.map(d=>d.durationMin)))+' average duration':''}
     ])
-    +sectionHead('Drives',list.length+' shown · tap a row for Drive Details')
+    +sectionHead('Drives',list.length+' total · tap a row for Drive Details')
+    +pagerHtml('drive',pg)
     +(list.length?tableCard([{t:'Route'},{t:'Distance',num:1},
       {t:'Duration',num:1,hideSm:1},{t:'Efficiency',num:1},
       {t:'Energy',num:1,hideSm:1},{t:'SoC',num:1,hideSm:1},
       {t:'Temp',num:1,hideSm:1}],rows)
       :'<div class="card"><div class="empty">No drives match “'+esc(state.driveQuery)
         +'” in this window. Try a shorter place name, or widen the time range.</div></div>')
+    +pagerHtml('drive',pg)
     +(incomplete.length?sectionHead('Incomplete drives','Missing end time or distance — excluded from totals')
       +tableCard([{t:'Route'},{t:'Started'},{t:'Status'}],incRows):'');
 }
@@ -3362,6 +3395,7 @@ function renderSelectors(){
     +esc(c.name)+'</button>').join('');
   $$('#carSelector [data-car]').forEach(b=>b.addEventListener('click',()=>{
     state.carId=b.dataset.car;
+    state.drivePage=0; state.chargePage=0;
     state.driveId=null; state.chargeId=null;
     state.drivePoints=null; state.chargePoints=null;
     state.dcCurve=null; state.intraday=null;
@@ -3424,14 +3458,18 @@ function bindViewEvents(){
     setView('charge-details'); maybeFetchDetails();
   }));
   $$('[data-charge-filter]').forEach(b=>b.addEventListener('click',()=>{
-    state.chargeFilter=b.dataset.chargeFilter; renderView(); }));
+    state.chargeFilter=b.dataset.chargeFilter; state.chargePage=0; renderView(); }));
+  $$('[data-page-kind]').forEach(b=>b.addEventListener('click',()=>{
+    const key=b.dataset.pageKind==='drive'?'drivePage':'chargePage';
+    state[key]=Math.max(0,(state[key]||0)+Number(b.dataset.pageDir));
+    renderView(); }));
   $$('[data-stat-group]').forEach(b=>b.addEventListener('click',()=>{
     state.statGroup=b.dataset.statGroup; renderView(); }));
   $$('[data-trip-preset]').forEach(b=>b.addEventListener('click',()=>{
     state.tripPreset=b.dataset.tripPreset; renderView(); }));
   const search=$('#driveSearch');
   if(search) search.addEventListener('input',e=>{
-    state.driveQuery=e.target.value;
+    state.driveQuery=e.target.value; state.drivePage=0;
     const pos=e.target.selectionStart;
     renderView();
     const again=$('#driveSearch');
