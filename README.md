@@ -48,7 +48,8 @@ deep-dive analysis; this is the everyday front door.
 > has no TLS, which Cloudflare Hyperdrive requires. The Worker/Hyperdrive
 > variant is kept in this repo as an alternative (see bottom). Live mode
 > verified Dec 19, 2026 against a production 2-car TeslaMate 4.5.0 DB
-> (bootstrap ~14s cold, cached 60s in-process); mock mode is clearly
+> (bootstrap ~14s cold, then served from a stale-while-revalidate cache);
+> mock mode is clearly
 > labelled and never presented as live.
 
 ## Architecture
@@ -68,12 +69,6 @@ Phone/browser ──HTTPS──> Cloudflare Access ──> Cloudflare Tunnel (ou
 Image is built by GitHub Actions and published to GHCR:
 `ghcr.io/sogajeffrey/mateview:latest`
 (multi-arch amd64+arm64; also `main`, `sha-<short>`, and semver tags on `v*`).
-
-> First time only: add `.github/workflows/docker.yml` via the GitHub web UI
-> (the Muse GitHub integration cannot push workflow files), wait for the
-> Actions run to go green, then make the GHCR package public
-> (Profile → Packages → mateview → Package settings) or
-> `docker login ghcr.io` on the homelab.
 
 1. **Read-only DB user** (once): run `sql/readonly-user.sql` against the
    `teslamate` database with a real password, e.g.
@@ -121,7 +116,7 @@ Rollback: pin the previous `sha-<short>` image tag in Portainer, or set
 | `src/mock.js` | Deterministic labelled mock fallback |
 | `public/index.html` | Mobile frontend (car/range selectors, view nav, mi conversion) |
 | `sql/readonly-user.sql` | SELECT-only DB user + statement timeout |
-| `test/worker.test.js` | 8 tests: mock fallback, 404/405, param clamping, no-write/no-tokens SQL audit, Access gate |
+| `test/` | 15 tests: mock fallback, 404/405, param clamping, no-write/no-tokens SQL audit, Access gate |
 
 Views: overview, charge-level, charges, charge-details, charging-stats,
 battery-health, projected-range, drive-stats, drives, drive-details,
@@ -140,8 +135,8 @@ MOCK_MODE=1 npm start            # http://localhost:8080
 
 ## Limitations / next steps
 
-- The real Space frontend is now ported: `public/index.html` is the full
-  single-file dashboard (all views incl. Deploy, charts, PWA), served
+- `public/index.html` is the full single-file dashboard (all views,
+  charts, PWA), served
   same-origin with `__TM_API__` flipped on by `server.js`. The API
   implements its exact contract: `GET /api/bootstrap`,
   `/api/drives/:id/positions`, `/api/charges/:id/curve`,
@@ -151,14 +146,14 @@ MOCK_MODE=1 npm start            # http://localhost:8080
 - Mock mode: `/api/bootstrap` returns a labelled `source:"mock"` payload,
   so the UI falls back to its richer built-in mock dataset. Detail
   endpoints return shape-complete mock points.
-- Live mode is implemented from the Space's reference server SQL
-  (read-only; never `private.tokens`, never `cars.version`; drive energy
-  = range delta x `cars.efficiency`; AC/DC from `charges.charger_phases`,
-  NULL/0 = DC; geofence name over address; status is last-known from
-  `positions`) but has **not yet been verified against a production
-  TeslaMate DB** — first deploy should compare a drive/charge against
-  Grafana. Bootstrap is one large payload (drives/charges capped at
-  10k rows, daily positions 5 years) with no server-side caching yet.
+- Live mode queries are read-only (never `private.tokens`, never
+  `cars.version`; drive energy = range delta x `cars.efficiency`;
+  AC/DC from `charges.charger_phases`, NULL/0 = DC; geofence name over
+  address; status is last-known from `positions`) and were verified
+  Dec 19, 2026 against a production 2-car TeslaMate 4.5.0 database.
+  Bootstrap is one large payload (drives/charges capped at 10k rows,
+  daily positions 5 years), served from a stale-while-revalidate cache
+  after the first cold load.
 - Bootstrap includes VIN/eid/vid (the UI displays them). Trimming those
   is possible but would change the frontend contract.
 - Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup
