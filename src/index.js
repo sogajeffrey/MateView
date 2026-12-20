@@ -40,7 +40,7 @@ let bootstrapInflight = null;
 // underlying rows are immutable once a drive/charge ends, and repeat
 // views are common. In-memory TTL cache, LRU-capped.
 const DETAIL_TTL_MS = 300_000;
-const DETAIL_CACHE_MAX = 200;
+const DETAIL_CACHE_MAX = 50; // each entry can hold ~1000 points
 const detailCache = new Map(); // key -> { at, body }
 function detailCacheGet(key) {
   const hit = detailCache.get(key);

@@ -6,6 +6,36 @@ const envNum = k => (typeof process !== "undefined" && process.env?.[k] ? Number
 const CUSTOM_KWH_NEW = envNum("CUSTOM_KWH_NEW");
 const CUSTOM_MAX_RANGE = envNum("CUSTOM_MAX_RANGE");
 
+// Compact rows for the wire + browser memory: drop null fields
+// (repeated JSON keys dominate a multi-year bootstrap) and round
+// floats to display precision. Frontend null-checks with == null,
+// so a missing key behaves identically.
+const roundTo=(v,dp)=>{const f=10**dp;return Math.round(v*f)/f;};
+function compactRow(o){
+  const out={};
+  for(const [k,v] of Object.entries(o)){
+    if(v==null) continue;
+    if(Array.isArray(v)){ out[k]=v.map(x=>typeof x==='number'?roundTo(x,2):x); continue; }
+    if(typeof v!=='number'||!Number.isFinite(v)){ out[k]=v; continue; }
+    if(/lat|lng|latitude|longitude/i.test(k)) out[k]=roundTo(v,5);
+    else if(/temp|power|speed/i.test(k)) out[k]=roundTo(v,1);
+    else if(/elevation|ascent|descent|radius/i.test(k)) out[k]=Math.round(v);
+    else out[k]=roundTo(v,2);
+  }
+  return out;
+}
+const compactRows=rows=>rows.map(compactRow);
+// Cap detail series: charts/maps don't need >~1000 points, and a
+// 5000-point drive held in tab + server cache is pure memory.
+function downsample(points,max=1000){
+  if(points.length<=max) return points;
+  const stride=Math.ceil(points.length/max), out=[];
+  for(let i=0;i<points.length;i+=stride) out.push(points[i]);
+  if(out[out.length-1]!==points[points.length-1]) out.push(points[points.length-1]);
+  return out;
+}
+
+
 // ---- Battery-health $aux derivation (port of the Grafana query) ----
 // MaxRangeNew: best projected 100% rated range seen early in the
 // car's charge history (or the custom override). CurrentRange: mean
@@ -396,19 +426,14 @@ export async function liveBootstrap(query, req={}) {
         themeMode: settings.theme_mode || 'system'
       },
       cars,
-      drives: drivesQ.rows.map(r => ({
+      drives: compactRows(drivesQ.rows.map(r => ({
         id: r.id, carId: r.car_id,
         startISO: r.start_date, endISO: r.end_date,
-        startPositionId: r.start_position_id,
-        endPositionId: r.end_position_id,
         startAddressId: r.start_address_id,
         endAddressId: r.end_address_id,
-        startGeofenceId: r.start_geofence_id,
-        endGeofenceId: r.end_geofence_id,
         startPlace: r.start_place, endPlace: r.end_place,
         startCity: r.start_city, endCity: r.end_city,
-        startState: r.start_state, endState: r.end_state,
-        startCountry: r.start_country, endCountry: r.end_country,
+        endState: r.end_state, endCountry: r.end_country,
         startLat: num(r.start_lat), startLng: num(r.start_lng),
         endLat: num(r.end_lat), endLng: num(r.end_lng),
         distanceKm: num(r.distance), durationMin: num(r.duration_min),
@@ -423,9 +448,9 @@ export async function liveBootstrap(query, req={}) {
         startKm: num(r.start_km), endKm: num(r.end_km),
         ascentM: num(r.ascent), descentM: num(r.descent),
         socStart: num(r.start_soc), socEnd: num(r.end_soc)
-      })),
-      charges: chargesQ.rows.map(r => ({
-        id: r.id, carId: r.car_id, positionId: r.position_id,
+      }))),
+      charges: compactRows(chargesQ.rows.map(r => ({
+        id: r.id, carId: r.car_id,
         addressId: r.address_id, geofenceId: r.geofence_id,
         startISO: r.start_date, endISO: r.end_date,
         place: r.place, city: r.city, state: r.state,
@@ -447,41 +472,36 @@ export async function liveBootstrap(query, req={}) {
         cost: num(r.cost),
         chargerPhases: num(r.charger_phases_mode),
         maxPowerKw: num(r.max_power),
-        fastChargerPresent: r.fast_charger_present,
         fastChargerBrand: r.fast_charger_brand,
         fastChargerType: r.fast_charger_type,
         connChargeCable: r.conn_charge_cable
-      })),
-      states: statesQ.rows.map(r => ({
-        id: r.id, carId: r.car_id, state: r.state,
+      }))),
+      states: compactRows(statesQ.rows.map(r => ({
+        carId: r.car_id, state: r.state,
         startISO: r.start_date, endISO: r.end_date
-      })),
-      updates: updatesQ.rows.map(r => ({
-        id: r.id, carId: r.car_id, startISO: r.start_date,
+      }))),
+      updates: compactRows(updatesQ.rows.map(r => ({
+        carId: r.car_id, startISO: r.start_date,
         endISO: r.end_date, version: r.version
-      })),
-      geofences: geofencesQ.rows.map(r => ({
+      }))),
+      geofences: compactRows(geofencesQ.rows.map(r => ({
         id: r.id, name: r.name, latitude: num(r.latitude),
         longitude: num(r.longitude), radiusM: num(r.radius),
         billingType: r.billing_type,
         costPerUnit: num(r.cost_per_unit),
         sessionFee: num(r.session_fee)
-      })),
-      addresses: addressesQ.rows.map(r => ({
-        id: r.id, displayName: r.display_name, osmId: r.osm_id,
-        osmType: r.osm_type, latitude: num(r.latitude),
-        longitude: num(r.longitude), name: r.name,
+      }))),
+      addresses: compactRows(addressesQ.rows.map(r => ({
+        id: r.id, displayName: r.display_name,
+        latitude: num(r.latitude), longitude: num(r.longitude),
         houseNumber: r.house_number, road: r.road,
-        neighbourhood: r.neighbourhood, city: r.city,
-        county: r.county, postcode: r.postcode, state: r.state,
-        stateDistrict: r.state_district, country: r.country
-      })),
-      positionsDaily: positionsQ.rows.map(r => ({
+        city: r.city, state: r.state, country: r.country
+      }))),
+      positionsDaily: compactRows(positionsQ.rows.map(r => ({
         carId: r.car_id, date: r.date,
         latitude: num(r.latitude), longitude: num(r.longitude),
         elevationM: num(r.elevation), odometerKm: num(r.odometer),
         idealRangeKm: num(r.ideal_battery_range_km),
-        estRangeKm: num(r.est_battery_range_km),
         ratedRangeKm: num(r.rated_battery_range_km),
         batteryLevel: num(r.battery_level),
         usableBatteryLevel: num(r.usable_battery_level),
@@ -489,7 +509,7 @@ export async function liveBootstrap(query, req={}) {
         insideTempC: num(r.inside_temp),
         tpmsBar: [num(r.tpms_pressure_fl), num(r.tpms_pressure_fr),
                   num(r.tpms_pressure_rl), num(r.tpms_pressure_rr)]
-      }))
+      })))
     } };
   } catch (err) {
     console.error(err);
@@ -513,7 +533,7 @@ export async function liveDrivePositions(query, req={}) {
        WHERE p.drive_id = $1
        ORDER BY p.date
        LIMIT 5000`, [req.id]);
-    return { status: 200, body: { points: q.rows.map(r => ({
+    return { status: 200, body: { points: downsample(compactRows(q.rows.map(r => ({
       date: r.date, latitude: num(r.latitude),
       longitude: num(r.longitude), elevationM: num(r.elevation),
       speedKmh: num(r.speed), powerKw: num(r.power),
@@ -526,7 +546,7 @@ export async function liveDrivePositions(query, req={}) {
       insideTempC: num(r.inside_temp),
       tpmsBar: [num(r.tpms_pressure_fl), num(r.tpms_pressure_fr),
                 num(r.tpms_pressure_rl), num(r.tpms_pressure_rr)]
-    })) } };
+    })))) } };
   } catch (err) {
     console.error(err);
     return { status: 500, body: { error: err.message } };
@@ -549,7 +569,7 @@ export async function liveChargeCurve(query, req={}) {
        WHERE charging_process_id = $1
        ORDER BY date
        LIMIT 5000`, [req.id]);
-    return { status: 200, body: { points: q.rows.map(r => ({
+    return { status: 200, body: { points: downsample(compactRows(q.rows.map(r => ({
       date: r.date, batteryLevel: num(r.battery_level),
       usableBatteryLevel: num(r.usable_battery_level),
       energyAddedKwh: num(r.charge_energy_added),
@@ -567,7 +587,7 @@ export async function liveChargeCurve(query, req={}) {
       batteryHeater: r.battery_heater,
       batteryHeaterOn: r.battery_heater_on,
       outsideTempC: num(r.outside_temp)
-    })) } };
+    })))) } };
   } catch (err) {
     console.error(err);
     return { status: 500, body: { error: err.message } };
@@ -618,7 +638,7 @@ export async function livePositions(query, req={}) {
                 + (EXTRACT(minute FROM date)::int / 15)
                   * interval '15 minutes', date DESC
        LIMIT 20000`, [req.carId, String(days)]);
-    return { status: 200, body: { points: q.rows.map(r => ({
+    return { status: 200, body: { points: downsample(compactRows(q.rows.map(r => ({
       date: r.date, batteryLevel: num(r.battery_level),
       usableBatteryLevel: num(r.usable_battery_level),
       ratedRangeKm: num(r.rated_battery_range_km),
@@ -628,7 +648,7 @@ export async function livePositions(query, req={}) {
       insideTempC: num(r.inside_temp),
       elevationM: num(r.elevation),
       latitude: num(r.latitude), longitude: num(r.longitude)
-    })) } };
+    })))) } };
   } catch (err) {
     console.error(err);
     return { status: 500, body: { error: err.message } };
@@ -639,7 +659,10 @@ export async function livePositions(query, req={}) {
 // ---- Mock payloads (exact shapes; source:"mock" so the frontend
 // keeps its richer built-in mock dataset and never shows these as live) ----
 const iso = (daysAgo, hour = 12) => new Date(Date.UTC(2026, 11, 11 - daysAgo, hour)).toISOString();
-export function mockBootstrap() {
+export function mockBootstrap() { const b=mockBootstrapRaw();
+  for(const k of ['drives','charges','states','updates','geofences','addresses','positionsDaily']) b[k]=compactRows(b[k]);
+  return b; }
+function mockBootstrapRaw() {
   const car = (id, name, model, odo) => ({
     id, eid: null, vid: null, vin: null, name, model, marketingName: name,
     trimBadging: null, exteriorColor: null, wheelType: null, spoilerType: null,

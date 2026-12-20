@@ -817,7 +817,13 @@ function genMock(){
 }
 
 /* ---------------- app state ---------------- */
-let DATA=genMock();
+// Live deployments never build the 2-year mock dataset: it was
+// generated (and retained until GC) on every page load even though
+// bootstrap replaces it seconds later. Empty shell until live data
+// arrives; mock only for the demo / ?mock=1.
+const _liveShell=window.__TM_API__&&!new URLSearchParams(location.search).has('mock');
+let DATA=_liveShell?{settings:{},cars:[],drives:[],charges:[],states:[],
+  updates:[],geofences:[],addresses:[],positionsDaily:[]}:genMock();
 let SOURCE='mock';
 function loadRange(){ try{ const r=JSON.parse(localStorage.getItem('tm-range')||'null');
     if(r&&['days','all','year','custom'].includes(r.mode)) return r; }catch(e){}
@@ -3579,6 +3585,10 @@ async function tryLive(){
   if(!data||data.source!=='postgres'||!Array.isArray(data.cars)||!data.cars.length)
     return false;
   const wasLive=SOURCE==='postgres';
+  // Release the previous bootstrap + derived caches before swapping
+  // so the 5-minute refresh doesn't retain two copies.
+  inferredHomeCache={data:null,byCar:{}};
+  if(wasLive){ state.drivePoints=null; state.chargePoints=null; }
   DATA=data; SOURCE='postgres';
   if(!wasLive){
     state.units=unitsFromSettings();
@@ -3655,9 +3665,9 @@ state.units=unitsFromSettings();
 state.theme=['light','dark','system'].includes(settings().themeMode)
   ?settings().themeMode:'system';
 applyTheme();
-state.carId=DATA.cars.slice().sort((a,b)=>
+state.carId=(DATA.cars.slice().sort((a,b)=>
   (a.displayPriority==null?99:a.displayPriority)-
-  (b.displayPriority==null?99:b.displayPriority))[0].id;
+  (b.displayPriority==null?99:b.displayPriority))[0]||{}).id;
 function renderLoading(){
   $('#pageTitle').textContent='Loading';
   $('#pageSub').textContent='Reading your TeslaMate history…';
