@@ -1,4 +1,4 @@
-// Read-only TeslaMate queries. Units in Postgres: km, °C, kWh.
+// Read-only queries against a compatible Postgres schema. Units in Postgres: km, °C, kWh.
 // NEVER select from private.tokens. All user input is validated to ints
 // in index.js and bound as parameters ($1,$2) — no string interpolation.
 const SINCE = `now() - ($2::int * interval '1 day')`;

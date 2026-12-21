@@ -11,7 +11,7 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22110%22%20fill%3D%22%230b0f16%22%2F%3E%3Cpath%20d%3D%22M286%2060%20L130%20292%20h96%20L206%20452%20L392%20208%20h-104%20Z%22%20fill%3D%22%23e02335%22%2F%3E%3C%2Fsvg%3E" />
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22110%22%20fill%3D%22%230b0f16%22%2F%3E%3Cpath%20d%3D%22M286%2060%20L130%20292%20h96%20L206%20452%20L392%20208%20h-104%20Z%22%20fill%3D%22%23e02335%22%2F%3E%3C%2Fsvg%3E" />
 <title>MateView</title>
-<script>window.__TM_API__ = false;</script>
+<script>window.__MATEVIEW_API__ = false;</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -407,7 +407,7 @@ footer{margin:34px 2px 10px;color:var(--faint);font-size:12.5px;font-weight:600;
   <div class="scrim" id="sheetScrim"></div>
   <div class="sheet" role="dialog" aria-label="All dashboard views">
     <h2>All views</h2>
-    <p class="note" style="margin:0">Every bundled TeslaMate Grafana dashboard, rebuilt for mobile.</p>
+    <p class="note" style="margin:0">Every bundled Grafana dashboard, rebuilt for mobile.</p>
     <div id="sheetBody"></div>
   </div>
 </div>
@@ -821,7 +821,7 @@ function genMock(){
 // generated (and retained until GC) on every page load even though
 // bootstrap replaces it seconds later. Empty shell until live data
 // arrives; mock only for the demo / ?mock=1.
-const _liveShell=window.__TM_API__&&!new URLSearchParams(location.search).has('mock');
+const _liveShell=window.__MATEVIEW_API__&&!new URLSearchParams(location.search).has('mock');
 let DATA=_liveShell?{settings:{},cars:[],drives:[],charges:[],states:[],
   updates:[],geofences:[],addresses:[],positionsDaily:[]}:genMock();
 let SOURCE='mock';
@@ -1812,7 +1812,7 @@ function heroHtml(){
       .filter(Boolean).join(' · '))+'</div></div>'
     +'<span class="statechip '+esc(st)+'"><span class="dot"></span>'+esc(stLabel)
     +stateSinceLabel(c,l)+'</span></div>'
-    +(duplicateSibling(car())?'<div class="note" style="margin-top:8px">Duplicate car record detected (same VIN or name) — display metadata borrowed from the other record. Merge the records in the TeslaMate database to clean this up.</div>':'')
+    +(duplicateSibling(car())?'<div class="note" style="margin-top:8px">Duplicate car record detected (same VIN or name) — display metadata borrowed from the other record. Merge the records in the source database to clean this up.</div>':'')
     +'<div class="hero-main"><div class="socwrap">'
     +'<div class="socbig">'+(soc==null?'—':Math.round(soc))+'<small>%</small></div>'
     +'<div class="soclabel">'+distU(rangeKm)+' '+prefRange()+' range'
@@ -2147,7 +2147,7 @@ function viewChargeDetails(){
       {k:'Energy added',v:'+'+fmt1(c.energyAddedKwh)+' <small>kWh</small>',
        d:fmt1(c.energyUsedKwh)+' kWh used incl. losses'},
       {k:'Cost',v:costText(c),
-       d:(chargeCost(c)!=null&&c.energyAddedKwh)?'$'+(chargeCost(c)/c.energyAddedKwh).toFixed(3)+' / kWh':'Set location pricing in TeslaMate to track cost'},
+       d:(chargeCost(c)!=null&&c.energyAddedKwh)?'$'+(chargeCost(c)/c.energyAddedKwh).toFixed(3)+' / kWh':'Set location pricing in your logger to track cost'},
       {k:'Duration',v:duration(c.durationMin),d:dayLabel(c.startISO)},
       {k:'Avg / peak power',v:(avgKw?fmtInt(avgKw):'—')+' <small>/ '+(c.maxPowerKw?fmtInt(c.maxPowerKw):'—')+' kW</small>',
        d:chargeKind(c)==='dc'?'DC fast charging':'AC charging'}
@@ -3551,16 +3551,16 @@ function updateSourceUI(){
   const pill=$('#sourcePill');
   if(SOURCE==='postgres'){
     pill.className='pill live';
-    $('#sourceLabel').textContent='Live · TeslaMate Postgres';
+    $('#sourceLabel').textContent='Live · Postgres';
     $('#updatedLabel').textContent='Updated '+timeFmt.format(new Date());
-    $('#footNote').textContent='Live data from TeslaMate Postgres via the read-only API. '
+    $('#footNote').textContent='Live data from Postgres via the read-only API. '
       +'Add ?mock=1 to preview the mock dataset instead.';
   }else{
     pill.className='pill mock';
     $('#sourceLabel').textContent='Mock data';
     $('#updatedLabel').textContent='Sample garage · Dec 11, 2026';
     $('#footNote').textContent='Mock dataset generated in-page (2 years, two cars, shaped like '
-      +'the real TeslaMate schema) so every view behaves like the real thing. '
+      +'the real compatible schema) so every view behaves like the real thing. '
       +'Check the container logs if live data fails to load.';
   }
 }
@@ -3577,10 +3577,10 @@ async function fetchJson(url,timeoutMs){
 async function tryLive(){
   const params=new URLSearchParams(location.search);
   if(params.has('mock')) return false;
-  // server.js flips __TM_API__ when serving with a database
+  // server.js flips __MATEVIEW_API__ when serving with a database
   // configured; in the Space preview it stays false so we never
   // probe for an API that is not there. ?live=1 forces a try.
-  if(!window.__TM_API__&&!params.has('live')) return false;
+  if(!window.__MATEVIEW_API__&&!params.has('live')) return false;
   const data=await fetchJson('api/bootstrap',30000);
   if(!data||data.source!=='postgres'||!Array.isArray(data.cars)||!data.cars.length)
     return false;
@@ -3608,7 +3608,7 @@ async function tryLive(){
   return true;
 }
 function registerPwa(){
-  if(!window.__TM_API__) return;
+  if(!window.__MATEVIEW_API__) return;
   const link=document.createElement('link');
   link.rel='manifest'; link.href='manifest.webmanifest';
   document.head.appendChild(link);
@@ -3655,7 +3655,7 @@ $('#refreshBtn').addEventListener('click',async()=>{
   const ok=await tryLive();
   btn.classList.remove('spinning');
   updateSourceUI(); renderAll(); maybeFetchDetails();
-  toast(ok?'Refreshed from TeslaMate Postgres'
+  toast(ok?'Refreshed from Postgres'
     :wasLive?'Could not reach the API — showing last data'
     :'Mock data refreshed — check container logs');
 });
@@ -3670,7 +3670,7 @@ state.carId=(DATA.cars.slice().sort((a,b)=>
   (b.displayPriority==null?99:b.displayPriority))[0]||{}).id;
 function renderLoading(){
   $('#pageTitle').textContent='Loading';
-  $('#pageSub').textContent='Reading your TeslaMate history…';
+  $('#pageSub').textContent='Reading your EV history…';
   $('#sourceLabel').textContent='Loading…';
   $('#updatedLabel').textContent='';
   $('#mainViews').innerHTML='<div class="loadwrap"><div class="spin"></div>'
@@ -3682,7 +3682,7 @@ function renderLoading(){
     +'<div class="skel" style="height:90px"></div></div></div>';
 }
 const _params=new URLSearchParams(location.search);
-if(window.__TM_API__&&!_params.has('mock')){
+if(window.__MATEVIEW_API__&&!_params.has('mock')){
   // Live deployment: never flash mock data while bootstrap loads.
   renderLoading();
   const t0=Date.now();

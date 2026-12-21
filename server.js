@@ -6,7 +6,7 @@ import { authEnabled, basicAuthOk, WWW_AUTHENTICATE } from "./src/auth.js";
 
 const port = Number(process.env.PORT || 8080);
 const dbUrl = process.env.DATABASE_URL ||
-  (process.env.PGHOST ? `postgres://${encodeURIComponent(process.env.PGUSER||"teslamate_ro")}:${encodeURIComponent(process.env.PGPASSWORD||"")}@${process.env.PGHOST}:${process.env.PGPORT||5432}/${process.env.PGDATABASE||"teslamate"}` : "");
+  (process.env.PGHOST ? `postgres://${encodeURIComponent(process.env.PGUSER||"mateview_ro")}:${encodeURIComponent(process.env.PGPASSWORD||"")}@${process.env.PGHOST}:${process.env.PGPORT||5432}/${process.env.PGDATABASE||"postgres"}` : "");
 const env = {
   MOCK_MODE: process.env.MOCK_MODE || (dbUrl ? "0" : "1"),
   CACHE_TTL_SECONDS: process.env.CACHE_TTL_SECONDS || "0",
@@ -21,10 +21,10 @@ if (!authEnabled(env))
 // Flip the API marker: this server always exposes /api/* (mock bootstrap
 // is labelled source:"mock", so the UI falls back to its built-in mock).
 const indexHtml = (await readFile(new URL("./public/index.html", import.meta.url), "utf8"))
-  .replace("window.__TM_API__ = false", "window.__TM_API__ = true");
+  .replace("window.__MATEVIEW_API__ = false", "window.__MATEVIEW_API__ = true");
 
-const MANIFEST = { name: "MateView", short_name: "TeslaMate",
-  description: "Mobile frontend for TeslaMate Postgres", start_url: "/", scope: "/",
+const MANIFEST = { name: "MateView", short_name: "MateView",
+  description: "Mobile EV data dashboard for a compatible Postgres schema", start_url: "/", scope: "/",
   display: "standalone", background_color: "#0b0f16", theme_color: "#0b0f16",
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
           { src: "/icon.svg", sizes: "512x512", type: "image/svg+xml", purpose: "maskable" }] };
@@ -108,4 +108,4 @@ createServer(async (req, res) => {
     res.end(JSON.stringify({ error: String(e?.message || e) }));
   }
 }).listen(port, "0.0.0.0", () => console.log(
-  `TeslaMate dashboard on :${port} mock=${env.MOCK_MODE} auth=${authEnabled(env)}`));
+  `MateView dashboard on :${port} mock=${env.MOCK_MODE} auth=${authEnabled(env)}`));

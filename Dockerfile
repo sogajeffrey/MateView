@@ -5,6 +5,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM gcr.io/distroless/nodejs24-debian12:nonroot
+LABEL org.opencontainers.image.title="MateView" \
+      org.opencontainers.image.description="Mobile EV data dashboard for a compatible Postgres schema" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 COPY --from=deps /app/node_modules ./node_modules

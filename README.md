@@ -1,16 +1,23 @@
 # MateView
 
-Read-only, mobile-friendly TeslaMate dashboard. Runs as a Docker container
-next to TeslaMate on the homelab, queries Postgres with a SELECT-only user,
+Read-only, mobile-friendly EV data dashboard. Runs as a Docker container
+next to your EV logger on the homelab, queries its Postgres database
+(a compatible schema) with a SELECT-only user,
 Expose it externally only behind your own reverse proxy / VPN with authentication.
 Nothing here writes to the database.
 
 **Live demo (mock data, no database):**
 https://sogajeffrey.github.io/MateView/
 
+> **Unsupported integration:** MateView reads a compatible Postgres schema
+> directly. That schema is another project's internal storage, not a public
+> interface — it can change without notice and break this dashboard.
+> Existing installs keep working unchanged (your current `DATABASE_URL`
+> and read-only user are untouched); only new-install examples changed.
+
 ## Why build a new frontend?
 
-TeslaMate is excellent at collecting data, but its bundled Grafana
+The upstream logger is excellent at collecting data, but its bundled Grafana
 dashboards were designed for a desktop monitor, not a phone. In practice:
 
 - **Grafana is painful on mobile.** Tiny tap targets, panels that need
@@ -22,30 +29,30 @@ dashboards were designed for a desktop monitor, not a phone. In practice:
   place that answers "how are my cars doing?" at a glance.
 - **Grafana is a general tool, not a car app.** No car render, no
   plain-English labels, raw table/column names in places, and units that
-  don't always follow your TeslaMate settings.
+  don't always follow your logger settings.
 - **Read-only by design.** This dashboard connects with a SELECT-only
   Postgres user and has no write path at all, so exposing it (behind
-  your reverse proxy) can't endanger the TeslaMate database or the cars'
+  your reverse proxy) can't endanger the source database or the cars'
   history. Grafana, by contrast, is an admin surface.
 - **One small container.** No Grafana provisioning, no dashboard JSON to
-  maintain across TeslaMate upgrades — the queries live in this repo and
+  maintain across logger upgrades — the queries live in this repo and
   are versioned with the UI.
 
 So this project rebuilds every bundled Grafana dashboard as one
 mobile-first PWA: same Postgres data, same definitions (consumption,
 degradation, AC/DC split), but readable on a phone, with both cars one tap
-apart. TeslaMate + Grafana keep doing what they're good at — logging and
+apart. The logger + Grafana keep doing what they're good at — logging and
 deep-dive analysis; this is the everyday front door.
 
 <p>
-  <img src="docs/dashboard-desktop-v2.svg" alt="TeslaMate dashboard on desktop (mock data)" width="720">
+  <img src="docs/dashboard-desktop-v2.svg" alt="MateView EV dashboard on desktop (mock data)" width="720">
 </p>
 <p>
-  <img src="docs/dashboard-mobile-v2.svg" alt="TeslaMate dashboard on mobile (mock data)" width="320">
+  <img src="docs/dashboard-mobile-v2.svg" alt="MateView EV dashboard on mobile (mock data)" width="320">
 </p>
 
 > Status (Dec 19, 2026): live mode verified against a production 2-car
-> TeslaMate 4.5.0 DB (bootstrap ~14s cold, then served from a
+> a production logger DB, schema as of Dec 2026 (bootstrap ~14s cold, then served from a
 > stale-while-revalidate cache); mock mode is clearly labelled and never
 > presented as live.
 
@@ -58,7 +65,7 @@ Phone/browser ──HTTPS──> your reverse proxy / VPN (authenticated)
                                                   │  static frontend (public/)
                                                   │  /api/* read-only JSON
                                                   ▼  Docker network, no TLS needed
-                                               TeslaMate Postgres (SELECT-only user)
+                                               Logger Postgres (SELECT-only user)
 ```
 
 ## Deploy (Portainer)
@@ -67,13 +74,15 @@ Image is built by GitHub Actions and published to GHCR:
 `ghcr.io/sogajeffrey/mateview:latest`
 (multi-arch amd64+arm64; also `main`, `sha-<short>`, and semver tags on `v*`).
 
-1. **Read-only DB user** (once): run `sql/readonly-user.sql` against the
-   `teslamate` database with a real password, e.g.
-   `docker exec -it database psql -U teslamate -d teslamate -c "..."`.
+1. **Read-only DB user** (once): run `sql/readonly-user.sql` against
+   your existing logger database with a real password. First replace
+   `YOUR_DATABASE` in `sql/readonly-user.sql` and `compose.example.yml`
+   with that database's name, e.g.
+   `docker exec -it database psql -U YOUR_DB_USER -d YOUR_DATABASE -c "..."`.
    Verify SELECT works and INSERT is denied.
-2. **Add the service** from `compose.example.yml` to your TeslaMate stack
+2. **Add the service** from `compose.example.yml` to your logger stack
    so it shares the Docker network with Postgres. Set:
-   - `DATABASE_URL=postgres://teslamate_ro:<password>@database:5432/teslamate`
+   - `DATABASE_URL=postgres://mateview_ro:<password>@database:5432/YOUR_DATABASE`
      (host = your Postgres service/container name)
 3. **Verify**: `curl http://<host>:8080/api/health` → `mock:false`.
    Open the UI, check the live badge, compare one drive and one charge
@@ -130,7 +139,7 @@ MOCK_MODE=1 npm start            # http://localhost:8080
 
 - `public/index.html` is the full single-file dashboard (all views,
   charts, PWA), served
-  same-origin with `__TM_API__` flipped on by `server.js`. The API
+  same-origin with `__MATEVIEW_API__` flipped on by `server.js`. The API
   implements its exact contract: `GET /api/bootstrap`,
   `/api/drives/:id/positions`, `/api/charges/:id/curve`,
   `/api/charging-curve?car_id=`, `/api/positions?car_id=&days=`,
@@ -143,14 +152,14 @@ MOCK_MODE=1 npm start            # http://localhost:8080
   `cars.version`; drive energy = range delta x `cars.efficiency`;
   AC/DC from `charges.charger_phases`, NULL/0 = DC; geofence name over
   address; status is last-known from `positions`) and were verified
-  Dec 19, 2026 against a production 2-car TeslaMate 4.5.0 database.
+  Dec 19, 2026 against a production 2-car logger database (compatible schema).
   Bootstrap is one large payload (drives/charges capped at 10k rows,
   daily positions 5 years), served from a stale-while-revalidate cache
   after the first cold load.
 - Bootstrap includes VIN/eid/vid (the UI displays them). Trimming those
   is possible but would change the frontend contract.
 - Backup: Postgres stays homelab-owned; scheduled encrypted B2 backup
-  applies to the TeslaMate DB. The dashboard container is stateless.
+  applies to the source DB. The dashboard container is stateless.
 
 ## Authentication
 
@@ -164,4 +173,4 @@ Basic Auth over plain HTTP on a LAN is only as safe as the network).
 
 ## License
 
-AGPL-3.0-or-later — see [LICENSE](LICENSE). MateView is an independent project, not affiliated with or endorsed by Tesla, Inc. or the TeslaMate project. TeslaMate is a trademark of its respective owners; used here only to describe compatibility.
+AGPL-3.0-or-later — see [LICENSE](LICENSE). MateView is an independent project, not affiliated with or endorsed by Tesla, Inc. or any EV logging project. It reads a compatible Postgres schema read-only; schema changes upstream may break it without notice.

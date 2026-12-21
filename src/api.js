@@ -1,4 +1,4 @@
-// Live TeslaMate API — ported from the Space's embedded reference server.
+// Live EV data API — ported from the Space's embedded reference server.
 // query(text, params) must return { rows } (postgres.js sql.unsafe wrapped).
 // Read-only SELECTs only; never private.tokens, never cars.version.
 const num = v => (v == null ? null : Number(v));
@@ -279,7 +279,7 @@ export async function liveBootstrap(query, req={}) {
       // Charging sessions. AC/DC via mode() WITHIN GROUP on
       // charger_phases; cost is charging_processes.cost (geofence
       // billing: cost_per_unit x kWh or x minutes + session_fee,
-      // 0 with free_supercharging) as TeslaMate computed it.
+      // 0 with free_supercharging) as the upstream logger computed it.
       query(`
         SELECT cp.id, cp.car_id, cp.position_id, cp.address_id,
                cp.geofence_id, cp.start_date, cp.end_date,
